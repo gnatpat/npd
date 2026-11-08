@@ -1,6 +1,6 @@
 import pytest
 
-from npd.config import ConfigError, parse_config
+from npd.config import RESERVED_APP_NAMES, BackupConfig, ConfigError, parse_config
 
 SERVICE_TOML = """
 [app]
@@ -604,3 +604,57 @@ def test_an_unknown_check_key_is_rejected():
     toml = SERVICE_TOML + CHECK.replace("[check]", "[check]\nstep = []")
     with pytest.raises(ConfigError, match="unknown key check.step"):
         parse_config(toml, repo_name="pokemon")
+
+
+BACKUP = """
+[backup]
+paths = ["$NPD_DATA_DIR"]
+sqlite = ["$NPD_DATA_DIR/coach.db"]
+"""
+
+
+def test_parses_a_backup_section():
+    config = parse_config(SERVICE_TOML + BACKUP, repo_name="pokemon")
+    assert config.backup == BackupConfig(
+        paths=("$NPD_DATA_DIR",), sqlite=("$NPD_DATA_DIR/coach.db",)
+    )
+
+
+def test_backup_is_none_when_absent():
+    assert parse_config(SERVICE_TOML, repo_name="pokemon").backup is None
+
+
+@pytest.mark.parametrize(
+    "body", ["", "paths = []\nsqlite = []", "paths = []"], ids=["absent", "both-empty", "one-empty"]
+)
+def test_backup_needs_something_to_back_up(body):
+    toml = SERVICE_TOML + "\n[backup]\n" + body + "\n"
+    with pytest.raises(ConfigError, match=r"backup\.paths or backup\.sqlite"):
+        parse_config(toml, repo_name="pokemon")
+
+
+def test_backup_lists_must_be_lists_of_strings():
+    toml = SERVICE_TOML + BACKUP.replace('["$NPD_DATA_DIR"]', '"x"', 1)
+    with pytest.raises(ConfigError, match="backup.paths must be a list"):
+        parse_config(toml, repo_name="pokemon")
+    toml = SERVICE_TOML + BACKUP.replace('["$NPD_DATA_DIR"]', "[1]", 1)
+    with pytest.raises(ConfigError, match="backup.paths must be a list of strings"):
+        parse_config(toml, repo_name="pokemon")
+
+
+def test_an_unknown_backup_key_is_rejected():
+    toml = SERVICE_TOML + BACKUP.replace("[backup]", "[backup]\npath = []")
+    with pytest.raises(ConfigError, match="unknown key backup.path"):
+        parse_config(toml, repo_name="pokemon")
+
+
+@pytest.mark.parametrize("name", RESERVED_APP_NAMES)
+def test_an_app_cannot_be_named_after_a_backup_subcommand(name):
+    toml = SERVICE_TOML.replace('name = "pokemon"', f'name = "{name}"')
+    with pytest.raises(ConfigError, match="npd backup setup"):
+        parse_config(toml, repo_name="pokemon")
+
+
+def test_a_static_app_may_declare_backup():
+    config = parse_config(STATIC_TOML + BACKUP, repo_name="boggle")
+    assert config.backup is not None

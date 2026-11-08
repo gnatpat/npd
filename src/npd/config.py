@@ -78,6 +78,7 @@ _KNOWN_KEYS: dict[str, tuple[str, ...] | None] = {
     "nginx": ("path", "strip_prefix", "client_max_body_size"),
     "dev": ("start",),
     "check": ("steps", "workdir", "tools"),
+    "backup": ("paths", "sqlite"),
     "env": None,
     "secrets": None,
 }
@@ -117,11 +118,21 @@ def _string(value: Any, key: str, where: str) -> str:
     return value
 
 
+# `npd backup <app>` sits beside `npd backup setup` and `npd backup list <app>`,
+# so an app with either name could never be backed up by name.
+RESERVED_APP_NAMES = ("setup", "list")
+
+
 def _validate_app_name(name: str) -> None:
     """Validate the app name is a safe single path segment."""
     error = app_name_error(name)
     if error:
         raise ConfigError(error)
+    if name in RESERVED_APP_NAMES:
+        raise ConfigError(
+            f"app name {name!r} is reserved: `npd backup setup` and `npd backup list` "
+            f"are commands, so `npd backup {name}` could not mean this app"
+        )
 
 
 @dataclass(frozen=True)
@@ -144,6 +155,13 @@ class CheckConfig:
     steps: tuple[str, ...]
     workdir: str = ""
     tools: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class BackupConfig:
+    # Raw strings as written in npd.toml; $NPD_DATA_DIR is expanded later.
+    paths: tuple[str, ...] = ()
+    sqlite: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -171,6 +189,7 @@ class AppConfig:
     nginx: NginxConfig | None = None
     dev_start: str | None = None
     check: CheckConfig | None = None
+    backup: BackupConfig | None = None
     env: dict[str, str] = field(default_factory=dict)
     secrets: dict[str, str] = field(default_factory=dict)
 
@@ -250,6 +269,7 @@ def parse_config(text: str, *, repo_name: str) -> AppConfig:
         nginx=nginx,
         dev_start=dev_start,
         check=_parse_check(_table(raw, "check")),
+        backup=_parse_backup(_table(raw, "backup") if "backup" in raw else None),
         env=env,
         secrets=secrets,
     )
@@ -304,6 +324,23 @@ def _parse_check(raw: dict[str, Any] | None) -> CheckConfig | None:
     return CheckConfig(
         steps=tuple(steps_raw), workdir=str(raw.get("workdir", "")), tools=tools
     )
+
+
+def _parse_backup(raw: dict[str, Any] | None) -> BackupConfig | None:
+    if raw is None:
+        return None
+    lists: dict[str, tuple[str, ...]] = {}
+    for key in ("paths", "sqlite"):
+        value = raw.get(key, [])
+        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+            raise ConfigError(f"backup.{key} must be a list of strings, got {value!r}")
+        lists[key] = tuple(value)
+    if not lists["paths"] and not lists["sqlite"]:
+        raise ConfigError(
+            "backup.paths or backup.sqlite must name something; "
+            "a [backup] with nothing in it would report success while saving nothing"
+        )
+    return BackupConfig(paths=lists["paths"], sqlite=lists["sqlite"])
 
 
 def _parse_service(raw: dict[str, Any] | None) -> ServiceConfig:
