@@ -1,4 +1,5 @@
 import difflib
+import os
 import re
 import shlex
 import shutil
@@ -6,10 +7,11 @@ import signal
 import subprocess
 import sys
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from npd import settings
+from npd import backup, settings
 from npd.build import run_step
 from npd.config import RESERVED_ENV_KEYS, AppConfig, ConfigError, parse_config
 from npd.gitrepo import clone, head_commit, pull_ff_only, remote_url, repo_url
@@ -243,6 +245,7 @@ def _deploy(
 
     if config.is_static:
         print(f"{config.name}: published")
+        _warn_about_backups(config, paths)
         return 0
 
     unit = paths.systemd_unit_file(config.name)
@@ -279,7 +282,18 @@ def _deploy(
         return 1
 
     print(f"{config.name}: healthy on port {port}")
+    _warn_about_backups(config, paths)
     return 0
+
+
+def _warn_about_backups(config: AppConfig, paths: Paths) -> None:
+    warning = backup.health(config, paths, datetime.now(timezone.utc))
+    if warning is None:
+        return
+    if os.environ.get("NPD_ANNOTATE") == "github":
+        print(f"::warning title=npd backup::{warning}", flush=True)
+    else:
+        print(f"warning: {warning}", flush=True)
 
 
 def _repo_slug(url: str) -> str:
@@ -413,14 +427,21 @@ class AppStatus:
     commit: str
     behind: int | None = None
     error: str | None = None
+    backup: str = "-"
 
 
 def status_of(
-    name: str, *, paths: Paths, runner: Runner, fetch: bool = False
+    name: str,
+    *,
+    paths: Paths,
+    runner: Runner,
+    fetch: bool = False,
+    now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
 ) -> AppStatus:
     port = ports_in_use(paths).get(name)
     route = None
     error = None
+    backup_column = "-"  # also for a broken npd.toml: its row already shows why
     is_static = False
     config_file = paths.clone_dir(name) / "npd.toml"
     if config_file.exists():
@@ -435,6 +456,8 @@ def status_of(
         else:
             route = config.nginx.path if config.nginx else None
             is_static = config.is_static
+            if config.backup is not None:
+                backup_column = backup.status_text(name, paths, now())
 
     # A static app has no process to ask systemd about: whether it is up is
     # whether its live symlink exists, and the commit worth reporting is the
@@ -470,6 +493,7 @@ def status_of(
         commit=commit,
         behind=behind,
         error=error,
+        backup=backup_column,
     )
 
 

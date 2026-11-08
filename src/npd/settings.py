@@ -16,6 +16,7 @@ to also make sure the clones live where that user expects them.
 
 import getpass
 import os
+from datetime import timedelta
 from pathlib import Path
 
 # The user the generated units run as, and whose home holds the clones.
@@ -60,3 +61,6 @@ BACKUP_STATE_DIR = Path(
 )
 # Retention, applied with `restic forget --prune` after every backup.
 BACKUP_KEEP = {"daily": 7, "weekly": 4, "monthly": 12}
+# `npd list` and deploys warn when an app's last successful backup is older
+# than this (the timer runs nightly, so 48 hours is two missed nights).
+BACKUP_WARN_AFTER = timedelta(hours=float(os.environ.get("NPD_BACKUP_WARN_AFTER_HOURS", "48")))

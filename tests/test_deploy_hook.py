@@ -1,3 +1,5 @@
+import os
+
 import pytest
 
 from npd import deploy_hook
@@ -48,3 +50,11 @@ def test_local_bin_is_on_path_for_build_steps(monkeypatch, tmp_path, npd_calls):
     import os
 
     assert os.environ["PATH"].split(os.pathsep)[0] == str(tmp_path / ".local" / "bin")
+
+
+def test_deploy_hook_asks_for_github_annotations(monkeypatch, npd_calls):
+    monkeypatch.setenv("SSH_ORIGINAL_COMMAND", "crochet")
+    monkeypatch.delenv("NPD_ANNOTATE", raising=False)
+    deploy_hook.main()
+    assert os.environ["NPD_ANNOTATE"] == "github"
+    monkeypatch.delenv("NPD_ANNOTATE")

@@ -1,9 +1,11 @@
 import re
 import subprocess
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
+from npd.backup import write_status
 from npd.commands import install, set_secret, status_of, update
 from npd.paths import MANAGED_HEADER, Paths
 from npd.runner import RecordingRunner
@@ -923,3 +925,51 @@ def test_purge_lists_and_deletes_the_data_dir(tmp_path):
 
     remove("pokemon", paths=paths, runner=RecordingRunner(), purge=True, confirm=lambda m: True)
     assert not data.exists()
+
+
+BACKUP_TOML = POKEMON_TOML + """
+[backup]
+paths = ["$NPD_DATA_DIR"]
+"""
+
+
+def test_a_deploy_with_unhealthy_backups_warns_and_still_succeeds(tmp_path, capsys, monkeypatch):
+    monkeypatch.delenv("NPD_ANNOTATE", raising=False)
+    paths = Paths.under(tmp_path)
+    make_repo(paths, "pokemon", BACKUP_TOML)
+    assert install("pokemon", paths=paths, runner=RecordingRunner(), prompt=answer()) == 0
+    out = capsys.readouterr().out
+    assert "warning: pokemon: has never been backed up" in out
+    assert "npd backup pokemon" in out
+
+
+def test_a_deploy_without_backup_prints_no_warning(tmp_path, capsys):
+    paths = Paths.under(tmp_path)
+    make_repo(paths, "pokemon", POKEMON_TOML)
+    install("pokemon", paths=paths, runner=RecordingRunner(), prompt=answer())
+    assert "warning" not in capsys.readouterr().out
+
+
+def test_under_the_deploy_hook_the_warning_is_a_github_annotation(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("NPD_ANNOTATE", "github")
+    paths = Paths.under(tmp_path)
+    make_repo(paths, "pokemon", BACKUP_TOML)
+    install("pokemon", paths=paths, runner=RecordingRunner(), prompt=answer())
+    lines = capsys.readouterr().out.splitlines()
+    assert any(line.startswith("::warning title=npd backup::") for line in lines)
+
+
+def test_list_shows_backup_age_or_dash(tmp_path):
+    paths = Paths.under(tmp_path)
+    now = datetime(2026, 11, 8, 12, 0, tzinfo=timezone.utc)
+    make_repo(paths, "pokemon", POKEMON_TOML)
+    assert status_of("pokemon", paths=paths, runner=RecordingRunner(), now=lambda: now).backup == "-"
+
+    (paths.clone_dir("pokemon") / "npd.toml").write_text(BACKUP_TOML)
+    status = lambda: status_of("pokemon", paths=paths, runner=RecordingRunner(), now=lambda: now)  # noqa: E731
+    assert status().backup == "never"
+    write_status("pokemon", paths, ok=True, when=now - timedelta(hours=9), error=None)
+    assert status().backup == "9h ago"
+
+    (paths.clone_dir("pokemon") / "npd.toml").write_text('[app]\nname = "pokemon"\n')  # broken
+    assert status().backup == "-"

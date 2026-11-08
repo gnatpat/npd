@@ -2,13 +2,13 @@ import json
 import shutil
 import sqlite3
 import subprocess
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
 from npd import cli
-from npd.backup import MANIFEST_NAME, read_status, run_backup, write_status
+from npd.backup import MANIFEST_NAME, describe_status, health, read_status, run_backup, write_status
 from npd.config import parse_config
 from npd.paths import Paths
 from npd.restic import BackupNotSetUp, restic_env, snapshots
@@ -396,3 +396,53 @@ def test_round_trip_with_real_restic(tmp_path):
     assert str(staging / "sqlite/0-coach.db") in files
     assert str(data / "notes.txt") in files
     assert not any(f and f.startswith(str(data / "coach.db")) for f in files)
+
+
+def test_health_is_quiet_after_a_recent_success(tmp_path):
+    paths = Paths.under(tmp_path)
+    write_status("coach", paths, ok=True, when=NOW - timedelta(hours=9), error=None)
+    assert health(CONFIG, paths, NOW) is None
+
+
+def test_health_is_quiet_for_an_app_without_backup(tmp_path):
+    config = parse_config(TOML.split("[backup]")[0], repo_name="coach")
+    assert health(config, Paths.under(tmp_path), NOW) is None
+
+
+def test_health_warns_when_the_last_run_failed(tmp_path):
+    paths = Paths.under(tmp_path)
+    write_status("coach", paths, ok=True, when=NOW - timedelta(hours=30), error=None)
+    write_status("coach", paths, ok=False, when=NOW - timedelta(hours=6), error="disk full")
+    warning = health(CONFIG, paths, NOW)
+    assert "disk full" in warning
+    assert "npd backup coach" in warning
+
+
+def test_health_warns_when_the_last_success_is_older_than_48h(tmp_path):
+    paths = Paths.under(tmp_path)
+    write_status("coach", paths, ok=True, when=NOW - timedelta(hours=49), error=None)
+    warning = health(CONFIG, paths, NOW)
+    assert "2d ago" in warning
+    assert "npd backup coach" in warning
+
+
+def test_health_warns_when_never_backed_up(tmp_path):
+    warning = health(CONFIG, Paths.under(tmp_path), NOW)
+    assert "never" in warning
+    assert "npd backup coach" in warning
+
+
+def test_a_damaged_status_file_counts_as_never_backed_up(tmp_path):
+    paths = Paths.under(tmp_path)
+    paths.backup_state.mkdir(parents=True)
+    (paths.backup_state / "coach.json").write_text("{not json")
+    assert "never" in health(CONFIG, paths, NOW)
+
+
+def test_describe_status_is_short(tmp_path):
+    paths = Paths.under(tmp_path)
+    assert describe_status(None, NOW) == "never"
+    write_status("coach", paths, ok=True, when=NOW - timedelta(hours=9), error=None)
+    assert describe_status(read_status("coach", paths), NOW) == "9h ago"
+    write_status("coach", paths, ok=False, when=NOW - timedelta(days=2), error="x")
+    assert describe_status(read_status("coach", paths), NOW) == "FAILED 2d ago"

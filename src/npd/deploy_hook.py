@@ -30,4 +30,6 @@ def main() -> int:
     # sshd gives a forced command a minimal PATH; build steps may need uv.
     local_bin = Path.home() / ".local" / "bin"
     os.environ["PATH"] = f"{local_bin}{os.pathsep}{os.environ.get('PATH', '')}"
+    # Warnings (such as unhealthy backups) show on the GitHub Actions run.
+    os.environ["NPD_ANNOTATE"] = "github"
     return cli.main(["update", app])

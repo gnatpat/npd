@@ -12,7 +12,7 @@ import sys
 import urllib.request
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable
 
@@ -57,6 +57,61 @@ def read_status(app: str, paths: Paths) -> BackupStatus | None:
         last_success=datetime.fromisoformat(raw["last_success"]) if raw["last_success"] else None,
         error=raw["error"],
     )
+
+
+def _age(delta: timedelta) -> str:
+    seconds = max(delta.total_seconds(), 0)
+    if seconds >= 86400:
+        return f"{int(seconds // 86400)}d ago"
+    if seconds >= 3600:
+        return f"{int(seconds // 3600)}h ago"
+    return f"{int(seconds // 60)}m ago"
+
+
+def describe_status(status: BackupStatus | None, now: datetime) -> str:
+    """The short form for `npd list`: how long ago the last run was, or that
+    it failed or never happened."""
+    if status is None:
+        return "never"
+    age = _age(now - status.last_run)
+    return age if status.ok else f"FAILED {age}"
+
+
+def _readable_status(app: str, paths: Paths) -> BackupStatus | None:
+    # A damaged status file is "never backed up", not an error: it must not
+    # break `npd list` or fail a deploy.
+    try:
+        return read_status(app, paths)
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def status_text(app: str, paths: Paths, now: datetime) -> str:
+    return describe_status(_readable_status(app, paths), now)
+
+
+def health(config: AppConfig, paths: Paths, now: datetime) -> str | None:
+    """A warning when this app's backups are not working, else None. Only
+    ever advice: backup health never blocks a deploy."""
+    if config.backup is None:
+        return None
+    app = config.name
+    status = _readable_status(app, paths)
+    if status is None or status.last_success is None:
+        if status is not None and not status.ok:
+            return f"{app}: backups are failing ({status.error}); run `npd backup {app}` to see why"
+        return f"{app}: has never been backed up; run `npd backup {app}`"
+    if not status.ok:
+        return (
+            f"{app}: the last backup failed ({status.error}); "
+            f"run `npd backup {app}` to see why"
+        )
+    if now - status.last_success > settings.BACKUP_WARN_AFTER:
+        return (
+            f"{app}: the last successful backup was {_age(now - status.last_success)}; "
+            f"run `npd backup {app}`"
+        )
+    return None
 
 
 def write_status(app: str, paths: Paths, *, ok: bool, when: datetime, error: str | None) -> None:

@@ -403,3 +403,14 @@ def test_secret_set_refuses_a_value_containing_a_newline(tmp_path, monkeypatch, 
     )
     assert "newline" in capsys.readouterr().err
     assert not Paths.under(tmp_path).env_file("crochet").exists()
+
+
+def test_list_output_has_a_backup_column(tmp_path, capsys):
+    from npd import cli
+    from tests.test_commands import BACKUP_TOML
+
+    paths = Paths.under(tmp_path)
+    make_repo(paths, "pokemon", BACKUP_TOML)
+    install("pokemon", paths=paths, runner=RecordingRunner(), prompt=answer())
+    assert cli.main(["--root", str(tmp_path), "list"]) == 0
+    assert "never" in capsys.readouterr().out
