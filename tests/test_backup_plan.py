@@ -84,3 +84,9 @@ def test_dry_run_shows_how_each_file_is_copied(tmp_path):
     assert row("coach.db-wal, -shm", "skipped (included in coach.db's copy)")
     assert row("coach-20261006.bak.db", "plain copy")
     assert lines[0] == f"{data}/"
+
+
+def test_resolve_path_normalises_dot_dot(tmp_path):
+    repo = tmp_path / "apps/coach"
+    assert resolve_path("../coach-data", repo=repo, data_dir=tmp_path / "d") == tmp_path / "apps/coach-data"
+    assert resolve_path("$NPD_DATA_DIR/../x", repo=repo, data_dir=tmp_path / "d") == tmp_path / "x"

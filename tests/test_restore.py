@@ -555,3 +555,93 @@ def test_cli_backup_list_lists_the_apps_snapshots(tmp_path, monkeypatch, capsys)
 def test_cli_backup_list_needs_an_app(tmp_path, capsys):
     assert cli.main(["--root", str(tmp_path), "backup", "list"]) == 2
     assert "npd backup list <app>" in capsys.readouterr().err
+
+
+def _failing_on_call(monkeypatch, n, exc):
+    real = restore_module._move
+    count = {"calls": 0}
+
+    def move(src, dst):
+        count["calls"] += 1
+        if count["calls"] == n:
+            raise exc
+        real(src, dst)
+
+    monkeypatch.setattr("npd.restore._move", move)
+
+
+def _every_original_file_survives(paths, data, before):
+    aside = paths.data / ASIDE_NAME / data.relative_to("/")
+    for name, content in before.items():
+        live, kept = data / name, aside / name
+        assert (live.exists() and live.read_bytes() == content) or (
+            kept.exists() and kept.read_bytes() == content
+        ), name
+
+
+def test_a_restore_that_fails_partway_loses_nothing_and_says_where_things_are(
+    tmp_path, health, capsys, monkeypatch
+):
+    paths = set_up(tmp_path)
+    data = paths.data_dir("coach")
+    before = tree(data)
+    runner = SnapshotRunner(data)
+    _failing_on_call(monkeypatch, 3, OSError("disk full"))
+
+    assert do_restore(paths, runner) == 1
+
+    err = capsys.readouterr().err
+    assert "disk full" in err
+    assert str(paths.data / ASIDE_NAME) in err
+    assert "left stopped" in err
+    calls = [" ".join(c) for c in systemctl_calls(runner)]
+    assert calls == [f"sudo {cli.commands.SYSTEMCTL} stop coach"]
+    assert health == []
+    _every_original_file_survives(paths, data, before)
+    assert leftovers(paths) == []
+
+
+def test_an_interrupted_restore_is_re_raised_and_loses_nothing(
+    tmp_path, health, capsys, monkeypatch
+):
+    paths = set_up(tmp_path)
+    data = paths.data_dir("coach")
+    before = tree(data)
+    runner = SnapshotRunner(data)
+    _failing_on_call(monkeypatch, 3, KeyboardInterrupt())
+
+    with pytest.raises(KeyboardInterrupt):
+        do_restore(paths, runner)
+
+    err = capsys.readouterr().err
+    assert str(paths.data / ASIDE_NAME) in err
+    assert "left stopped" in err
+    calls = [" ".join(c) for c in systemctl_calls(runner)]
+    assert calls == [f"sudo {cli.commands.SYSTEMCTL} stop coach"]
+    _every_original_file_survives(paths, data, before)
+    assert leftovers(paths) == []
+
+
+def test_a_manifest_path_with_dot_dot_restores_to_the_normalised_location(tmp_path, health):
+    paths = set_up(tmp_path)
+    data = paths.data_dir("coach")
+    unnormalised = data.parent / "elsewhere" / ".." / data.name
+
+    def build(target):
+        build_snapshot(target, data)
+        found = next(target.rglob(MANIFEST_NAME))
+        manifest = json.loads(found.read_text())
+        manifest["paths"] = [str(unnormalised)]
+        manifest["sqlite"][0]["original"] = str(unnormalised / "coach.db")
+        found.write_text(json.dumps(manifest))
+
+    asked = []
+
+    def agree(message):
+        asked.append(message)
+        return True
+
+    assert do_restore(paths, SnapshotRunner(data, build=build), confirm=agree) == 0
+    assert len(asked) == 1  # the same paths as the config, once normalised
+    assert set(tree(data)) == {"coach.db", "notes.txt", "sub/deep.txt"}
+    assert rows(data / "coach.db") == ["snap1", "snap2"]

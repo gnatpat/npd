@@ -12,7 +12,8 @@ from npd.config import BackupConfig
 
 
 def resolve_path(raw: str, *, repo: Path, data_dir: Path, source: str = "backup") -> Path:
-    """Expand only $NPD_DATA_DIR; relative paths are from the clone."""
+    """Expand only $NPD_DATA_DIR; relative paths are from the clone. The result
+    is normalised (no `..` or `.`)."""
     if not raw.strip():
         raise ValueError(
             f"{source} has a blank entry; a blank path would silently mean the "
@@ -20,7 +21,9 @@ def resolve_path(raw: str, *, repo: Path, data_dir: Path, source: str = "backup"
         )
     expanded = raw.replace("$NPD_DATA_DIR", str(data_dir))
     path = Path(expanded)
-    return path if path.is_absolute() else repo / path
+    # Normalised, so `..` never reaches the manifest: a restore puts files
+    # back at these exact paths.
+    return Path(os.path.normpath(path if path.is_absolute() else repo / path))
 
 
 @dataclass(frozen=True)

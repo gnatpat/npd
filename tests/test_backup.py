@@ -573,3 +573,24 @@ def test_cli_backup_setup_takes_the_npd_lock(tmp_path, monkeypatch):
     monkeypatch.setattr(backup_module, "setup", lambda **kw: 0)
     assert cli.main(["--root", str(tmp_path), "backup", "setup"]) == 0
     assert held == [Paths.under(tmp_path).lock_file]
+
+
+def test_backup_records_a_dot_dot_path_normalised(tmp_path):
+    outside = tmp_path / "apps/coach-data"
+    outside.mkdir(parents=True)
+    (outside / "f.txt").write_text("x")
+    config = parse_config(TOML.replace('paths = ["$NPD_DATA_DIR"]', 'paths = ["$NPD_DATA_DIR", "../coach-data"]'), repo_name="coach")
+    paths = set_up(tmp_path)
+    seen = {}
+
+    class Inspecting(RecordingRunner):
+        def run(self, argv, **kw):
+            if argv[:2] == ["restic", "backup"]:
+                seen["manifest"] = json.loads((Path(argv[4]) / MANIFEST_NAME).read_text())
+                seen["argv"] = list(argv)
+            return super().run(argv, **kw)
+
+    assert backup(paths, Inspecting(), config=config) == 0
+    assert str(outside) in seen["manifest"]["paths"]
+    assert str(outside) in seen["argv"]
+    assert not any(".." in p for p in seen["manifest"]["paths"])

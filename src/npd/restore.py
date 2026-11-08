@@ -136,10 +136,11 @@ def _top_level(paths) -> tuple[Path, ...]:
 
 
 def _recorded(raw: str) -> Path:
+    # Normalised: older manifests may record a declared `../x` as written.
     path = Path(raw)
-    if not path.is_absolute() or ".." in path.parts:
+    if not path.is_absolute():
         raise ValueError(f"{raw!r} is not an absolute path")
-    return path
+    return Path(os.path.normpath(path))
 
 
 def _read_manifest(root: Path) -> _Snapshot:
