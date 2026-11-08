@@ -12,6 +12,7 @@ from npd.backup import MANIFEST_NAME, describe_status, health, read_status, run_
 from npd.config import parse_config
 from npd.paths import Paths
 from npd.restic import BackupNotSetUp, restic_env, snapshots
+from npd.restore import restore
 from npd.runner import RealRunner, RecordingRunner
 from npd.secrets import write_env_file
 
@@ -352,11 +353,6 @@ def test_cli_backup_rejects_an_unsafe_app_name(tmp_path, capsys):
     assert "single path segment" in capsys.readouterr().err
 
 
-def test_cli_backup_list_is_not_implemented_yet(tmp_path, capsys):
-    assert cli.main(["--root", str(tmp_path), "backup", "list"]) == 2
-    assert "not implemented yet" in capsys.readouterr().err
-
-
 def test_cli_backup_does_not_take_the_deploy_lock(tmp_path, monkeypatch):
     paths = set_up(tmp_path)
     (paths.clone_dir("coach") / "npd.toml").write_text(TOML)
@@ -395,6 +391,41 @@ def test_round_trip_with_real_restic(tmp_path):
     assert str(staging / "sqlite/0-coach.db") in files
     assert str(data / "notes.txt") in files
     assert not any(f and f.startswith(str(data / "coach.db")) for f in files)
+
+    # Restore: change a file, add one and write to the database, then put the
+    # backed-up state back.
+    first = {"notes.txt": "hello"}
+    (data / "notes.txt").write_text("changed")
+    (data / "added.txt").write_text("new since the backup")
+    con = sqlite3.connect(data / "coach.db")
+    con.execute("insert into t values ('c')")
+    con.commit()
+    con.close()
+    (data / "coach.db-wal").write_text("live")  # opening the database above dropped it
+    when = datetime(2026, 11, 8, 9, 30)
+    assert restore(
+        CONFIG, paths.clone_dir("coach"), paths=paths, runner=runner,
+        confirm=lambda message: True, now=lambda: when,
+    ) == 0
+    assert {f.name: f.read_text() for f in data.iterdir() if f.name != "coach.db"} == first
+    assert sorted(f.name for f in data.iterdir()) == ["coach.db", "notes.txt"]
+    con = sqlite3.connect(data / "coach.db")
+    assert [r for (r,) in con.execute("select v from t order by v")] == ["a", "b"]
+    con.close()
+    aside = paths.data / "coach.before-restore-2026-11-08T0930" / data.relative_to("/")
+    assert (aside / "notes.txt").read_text() == "changed"
+    assert (aside / "added.txt").read_text() == "new since the backup"
+    assert (aside / "coach.db-wal").read_text() == "live"
+    assert not any(p.name.startswith(".coach.restore") for p in paths.data.iterdir())
+
+    look = tmp_path / "look"
+    assert restore(
+        CONFIG, paths.clone_dir("coach"), paths=paths, runner=runner,
+        confirm=lambda message: False, now=lambda: when, to=look,
+    ) == 0
+    copy = look / data.relative_to("/")
+    assert sorted(f.name for f in copy.iterdir()) == ["coach.db", "notes.txt"]
+    assert [p.name for p in look.iterdir()] == [data.parts[1]]
 
 
 def test_health_is_quiet_after_a_recent_success(tmp_path):

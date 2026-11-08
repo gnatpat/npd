@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from npd import backup, settings
+from npd import backup, restore, settings
 from npd.build import run_step
 from npd.config import RESERVED_ENV_KEYS, AppConfig, ConfigError, parse_config
 from npd.gitrepo import clone, head_commit, pull_ff_only, remote_url, repo_url
@@ -399,7 +399,13 @@ def install(
         repo.rename(wanted)
         repo = wanted
 
-    return _deploy(config, repo, paths=paths, runner=runner, prompt=prompt)
+    # Worked out before deploying: the deploy creates the data folder, and
+    # the app may create an empty database as soon as it starts.
+    hint = restore.restore_hint(config, paths=paths, runner=runner)
+    result = _deploy(config, repo, paths=paths, runner=runner, prompt=prompt)
+    if hint:
+        print(f"hint: {hint}", flush=True)
+    return result
 
 
 def update(name: str, *, paths: Paths, runner: Runner, prompt: Prompt) -> int:

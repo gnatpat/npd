@@ -1049,3 +1049,65 @@ def test_remove_disables_the_backup_timer(tmp_path):
     assert seen == [True]
     assert runner.ran("disable --now npd-backup-pokemon.timer")
     assert not service.exists() and not timer.exists()
+
+
+def _with_backup_env(paths: Paths) -> None:
+    from npd.secrets import write_env_file
+
+    write_env_file(
+        paths.backup_env,
+        {"NPD_BACKUP_REPOSITORY": "s3:https://r2.example/backups", "RESTIC_PASSWORD": "pw"},
+    )
+
+
+SNAPSHOTS_JSON = '[{"time": "2026-11-07T03:15:00Z", "short_id": "cccc3333", "tags": ["npd"]}]'
+
+
+def test_install_hints_at_restore_when_backups_exist_and_data_is_missing(tmp_path, capsys):
+    paths = Paths.under(tmp_path)
+    make_repo(paths, "pokemon", BACKUP_TOML)
+    _with_backup_env(paths)
+    runner = RecordingRunner(stdout={"snapshots --json": SNAPSHOTS_JSON})
+    assert install("pokemon", paths=paths, runner=runner, prompt=answer()) == 0
+    out = capsys.readouterr().out
+    assert "npd restore pokemon" in out
+    # Only a hint: nothing was restored.
+    assert not runner.ran("restic restore")
+
+
+def test_install_gives_no_hint_when_the_data_is_already_there(tmp_path, capsys):
+    paths = Paths.under(tmp_path)
+    make_repo(paths, "pokemon", BACKUP_TOML)
+    _with_backup_env(paths)
+    paths.data_dir("pokemon").mkdir(parents=True)
+    runner = RecordingRunner(stdout={"snapshots --json": SNAPSHOTS_JSON})
+    assert install("pokemon", paths=paths, runner=runner, prompt=answer()) == 0
+    assert "npd restore" not in capsys.readouterr().out
+    assert not runner.ran("restic")
+
+
+def test_install_gives_no_hint_when_there_are_no_backups(tmp_path, capsys):
+    paths = Paths.under(tmp_path)
+    make_repo(paths, "pokemon", BACKUP_TOML)
+    _with_backup_env(paths)
+    runner = RecordingRunner(stdout={"snapshots --json": "[]"})
+    assert install("pokemon", paths=paths, runner=runner, prompt=answer()) == 0
+    assert "npd restore" not in capsys.readouterr().out
+
+
+def test_install_still_succeeds_when_the_backup_repository_cannot_be_read(tmp_path, capsys):
+    paths = Paths.under(tmp_path)
+    make_repo(paths, "pokemon", BACKUP_TOML)
+    _with_backup_env(paths)
+    runner = RecordingRunner(results={"restic snapshots": 1})
+    assert install("pokemon", paths=paths, runner=runner, prompt=answer()) == 0
+    assert "npd restore" not in capsys.readouterr().out
+
+
+def test_install_gives_no_hint_and_makes_no_restic_call_without_backup_env(tmp_path, capsys):
+    paths = Paths.under(tmp_path)
+    make_repo(paths, "pokemon", BACKUP_TOML)
+    runner = RecordingRunner()
+    assert install("pokemon", paths=paths, runner=runner, prompt=answer()) == 0
+    assert "npd restore" not in capsys.readouterr().out
+    assert not runner.ran("restic")

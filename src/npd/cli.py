@@ -7,9 +7,10 @@ from pathlib import Path
 
 from npd import commands
 import npd.backup as backup_module
+import npd.restore as restore_module
 from npd.backup import run_backup, write_status
 from npd.backup_plan import describe, plan_backup
-from npd.config import RESERVED_APP_NAMES, ConfigError, parse_config
+from npd.config import ConfigError, parse_config
 from npd.check import github_outputs, run_checks
 from npd.dev import DEFAULT_DEV_PORT, run_dev
 from npd.gitrepo import DirtyRepo
@@ -100,6 +101,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="list every file the backup would cover, and how, and run nothing",
     )
 
+    p = sub.add_parser("restore", help="put an app's data back from a backup")
+    p.add_argument("name")
+    p.add_argument(
+        "snapshot",
+        nargs="?",
+        default="latest",
+        help="a snapshot id from `npd backup list <app>`; the newest if left out",
+    )
+    p.add_argument(
+        "--to",
+        type=Path,
+        help="restore into this folder instead, without stopping or touching the app",
+    )
+
     return parser
 
 
@@ -115,6 +130,14 @@ def _prompt(name: str, description: str) -> str:
 
 def _confirm(message: str) -> bool:
     return input(f"{message}type 'yes' to confirm: ").strip() == "yes"
+
+
+def _confirm_on_terminal(message: str) -> bool:
+    """For a confirmation that must come from a person: never from piped
+    input, and never from the deploy hook, which has no terminal."""
+    if not sys.stdin.isatty():
+        raise restore_module.NoTerminal("there is no terminal to confirm on")
+    return _confirm(message)
 
 
 def _validated(name: str) -> str:
@@ -138,7 +161,10 @@ _LOCKED_COMMANDS = ("install", "update", "remove", "secret")
 def _run(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     paths = Paths.under(args.root) if args.root else Paths.default()
-    if args.command in _LOCKED_COMMANDS:
+    # A restore stops and restarts the app; one --to somewhere else touches
+    # nothing a deploy does.
+    locked = args.command in _LOCKED_COMMANDS or (args.command == "restore" and args.to is None)
+    if locked:
         with exclusive(paths.lock_file):
             return _dispatch(args, paths)
     return _dispatch(args, paths)
@@ -229,6 +255,19 @@ def _dispatch(args: argparse.Namespace, paths: Paths) -> int:
     if args.command == "backup":
         return _backup(args, paths=paths, runner=runner)
 
+    if args.command == "restore":
+        config, repo = commands.load_app(_validated(args.name), paths=paths, runner=runner)
+        return restore_module.restore(
+            config,
+            repo,
+            paths=paths,
+            runner=runner,
+            confirm=_confirm_on_terminal,
+            snapshot=args.snapshot,
+            to=args.to,
+            now=datetime.now,
+        )
+
     if args.command == "dev":
         repo = Path.cwd()
         config = parse_config(
@@ -259,9 +298,11 @@ def _backup(args: argparse.Namespace, *, paths: Paths, runner: RealRunner) -> in
     if args.target == "setup":
         with exclusive(paths.lock_file):
             return backup_module.setup(paths=paths, prompt=_prompt)
-    if args.target in RESERVED_APP_NAMES:
-        print(f"npd backup {args.target} is not implemented yet", file=sys.stderr)
-        return 2
+    if args.target == "list":
+        if args.app is None:
+            print("usage: npd backup list <app>", file=sys.stderr)
+            return 2
+        return restore_module.list_backups(_validated(args.app), paths=paths, runner=runner)
     if args.app is not None:
         print(f"npd backup takes one app name, not {args.target} {args.app}", file=sys.stderr)
         return 2

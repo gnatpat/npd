@@ -43,6 +43,9 @@ def test_parser_accepts_every_documented_command():
         ["backup", "pokemon", "--dry-run"],
         ["backup", "setup"],
         ["backup", "list", "pokemon"],
+        ["restore", "pokemon"],
+        ["restore", "pokemon", "1edd1b78"],
+        ["restore", "pokemon", "--to", "/tmp/look"],
     ):
         assert parser.parse_args(argv) is not None
 
