@@ -161,7 +161,7 @@ def test_backup_prunes_with_the_retention_policy(tmp_path):
     backup(paths, runner)
     (forget,) = restic_calls(runner, ["forget"])
     assert forget == [
-        "restic", "forget", "--prune",
+        "restic", "forget", "--prune", "--group-by", "tags",
         "--keep-daily", "7", "--keep-weekly", "4", "--keep-monthly", "12",
     ]
     assert runner.calls.index(forget) > runner.calls.index(restic_calls(runner, ["backup"])[0])
@@ -292,7 +292,7 @@ def test_a_second_backup_of_the_same_app_refuses_while_one_is_running(tmp_path, 
 
     assert backup(paths, Nested()) == 0
     assert results == [1]
-    assert "already running" in capsys.readouterr().err
+    assert "another backup of coach is already running" in capsys.readouterr().err
 
 
 def test_backup_of_an_app_without_backup_says_so_and_succeeds(tmp_path, capsys):
@@ -328,6 +328,23 @@ def test_cli_backup_runs_the_named_app(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "RealRunner", lambda: runner)
     assert cli.main(["--root", str(tmp_path), "backup", "coach"]) == 0
     assert restic_calls(runner, ["backup"])
+
+
+def test_cli_backup_of_an_app_whose_npd_toml_is_broken_records_a_failed_run(tmp_path, capsys):
+    paths = set_up(tmp_path)
+    write_status("coach", paths, ok=True, when=EARLIER, error=None)
+    (paths.clone_dir("coach") / "npd.toml").write_text("[app\nname = ")
+    assert cli.main(["--root", str(tmp_path), "backup", "coach"]) == 1
+    status = read_status("coach", paths)
+    assert not status.ok and status.last_run > EARLIER and status.last_success == EARLIER
+    assert status.error and status.error in capsys.readouterr().err
+
+
+def test_cli_backup_of_an_app_that_is_not_installed_records_a_failed_run(tmp_path):
+    paths = Paths.under(tmp_path)
+    assert cli.main(["--root", str(tmp_path), "backup", "coach"]) == 1
+    status = read_status("coach", paths)
+    assert not status.ok and "npd.toml" in status.error
 
 
 def test_cli_backup_rejects_an_unsafe_app_name(tmp_path, capsys):

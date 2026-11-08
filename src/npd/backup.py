@@ -100,7 +100,7 @@ def _only_backup_of(app: str, paths: Paths):
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise _AlreadyRunning(f"a backup of {app} is already running") from None
+            raise _AlreadyRunning(f"another backup of {app} is already running") from None
         yield
 
 
@@ -176,7 +176,11 @@ def _back_up(config: AppConfig, repo: Path, *, paths: Paths, runner: Runner, pin
             for period, count in settings.BACKUP_KEEP.items()
             for arg in (f"--keep-{period}", str(count))
         ]
-        _print_output(restic.run(["forget", "--prune", *keep], env, runner=runner))
+        # Grouped by the npd tag, not restic's default of host and paths, so
+        # a move to a new server or a change to the declared paths does not
+        # leave an older group of snapshots that is never pruned.
+        forget = ["forget", "--prune", "--group-by", "tags", *keep]
+        _print_output(restic.run(forget, env, runner=runner))
     except restic.ResticFailed as exc:
         raise _Failed(str(exc)) from None
     finally:

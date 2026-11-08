@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from npd import commands
-from npd.backup import run_backup
+from npd.backup import run_backup, write_status
 from npd.backup_plan import describe, plan_backup
 from npd.config import RESERVED_APP_NAMES, ConfigError, parse_config
 from npd.check import github_outputs, run_checks
@@ -261,7 +261,15 @@ def _backup(args: argparse.Namespace, *, paths: Paths, runner: RealRunner) -> in
     if args.app is not None:
         print(f"npd backup takes one app name, not {args.target} {args.app}", file=sys.stderr)
         return 2
-    config, repo = commands.load_app(_validated(args.target), paths=paths, runner=runner)
+    name = _validated(args.target)
+    try:
+        config, repo = commands.load_app(name, paths=paths, runner=runner)
+    except (ConfigError, ValueError, OSError) as exc:
+        # Every run records an outcome, so a timer run that cannot even read
+        # the app's npd.toml shows as FAILED rather than as the last good run.
+        if not args.dry_run:
+            write_status(name, paths, ok=False, when=datetime.now(timezone.utc), error=str(exc))
+        raise
     if args.dry_run:
         if config.backup is None:
             print(f"{config.name} has no [backup] in its npd.toml; nothing to back up")
