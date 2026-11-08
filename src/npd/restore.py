@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Callable, Iterable
 
 from npd import commands, restic, settings
-from npd.backup import MANIFEST_NAME
+from npd.backup import MANIFEST_NAME, _AlreadyRunning, _only_backup_of
 from npd.backup_plan import _owner, plan_backup
 from npd.config import AppConfig
 from npd.health import wait_healthy
@@ -178,6 +178,21 @@ def _read_manifest(root: Path) -> _Snapshot:
     if missing:
         raise _Refused(f"the snapshot does not contain {', '.join(missing)}")
     return snap
+
+
+def _refuse_data_root(snap: _Snapshot, app: str, paths: Paths) -> None:
+    """A recorded path that is the data root, or holds it, would have every
+    app's live data -- and this restore's own working folder -- moved aside."""
+    root = Path(os.path.normpath(os.path.abspath(paths.data)))
+    for path in (*snap.paths, *(o for _, o in snap.sqlite)):
+        if _inside(root, path):
+            how = "is" if path == root else "holds"
+            raise _Refused(
+                f"the snapshot records {path}, which {how} the data root {root}; restoring "
+                "it in place would move every app's data there aside, not just "
+                f"{app}'s. Use `npd restore {app} --to <folder>` and move what you need by "
+                "hand. Nothing was changed"
+            )
 
 
 def _check_writable(targets: Iterable[Path]) -> None:
@@ -483,6 +498,7 @@ def _restore(config, repo, *, paths, runner, confirm, snapshot, to, now) -> int:
                 print(f"  {to / p.relative_to('/')}", flush=True)
             return 0
 
+        _refuse_data_root(snap, app, paths)
         _check_writable([*snap.paths, *(o for _, o in snap.sqlite)])
         differences = _differences(config, snap, repo, paths)
         if differences and not _confirmed(confirm, differences):
@@ -501,11 +517,20 @@ def _restore(config, repo, *, paths, runner, confirm, snapshot, to, now) -> int:
             print("nothing was changed", flush=True)
             return 1
 
-        if service:
-            runner.run(["sudo", settings.SYSTEMCTL, "stop", app])
-            print(f"{app}: stopped", flush=True)
-        if not _swap(app, snap, aside, stopped=service):
-            return 1
+        # Held through the swap, so the nightly backup cannot snapshot a
+        # half-restored app; taken before the app is stopped, so a refusal
+        # leaves it running.
+        try:
+            with _only_backup_of(app, paths):
+                if service:
+                    runner.run(["sudo", settings.SYSTEMCTL, "stop", app])
+                    print(f"{app}: stopped", flush=True)
+                if not _swap(app, snap, aside, stopped=service):
+                    return 1
+        except _AlreadyRunning:
+            raise _Refused(
+                f"a backup of {app} is running; try again when it finishes. Nothing was changed"
+            ) from None
     finally:
         _remove_temporary(temporary)
 

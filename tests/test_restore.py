@@ -672,3 +672,69 @@ def test_a_manifest_path_with_dot_dot_restores_to_the_normalised_location(tmp_pa
     assert len(asked) == 1  # the same paths as the config, once normalised
     assert set(tree(data)) == {"coach.db", "notes.txt", "sub/deep.txt"}
     assert rows(data / "coach.db") == ["snap1", "snap2"]
+
+
+@pytest.mark.parametrize("which", ["the data root", "a folder holding the data root"])
+def test_restore_refuses_a_recorded_path_that_is_or_holds_the_data_root(
+    tmp_path, health, capsys, which
+):
+    paths = set_up(tmp_path)
+    data = paths.data_dir("coach")
+    before = tree(paths.data)
+    recorded = paths.data if which == "the data root" else paths.data.parent
+    asked = []
+
+    def build(target):
+        build_snapshot(target, data, recorded=[recorded])
+
+    def confirm(message):
+        asked.append(message)
+        return True
+
+    runner = SnapshotRunner(data, build=build)
+    assert do_restore(paths, runner, confirm=confirm) == 1
+    err = capsys.readouterr().err
+    assert str(recorded) in err and "data root" in err
+    assert asked == []
+    assert systemctl_calls(runner) == []
+    assert tree(paths.data) == before
+    assert not (paths.data / ASIDE_NAME).exists()
+    assert leftovers(paths) == []
+
+
+def test_restore_refuses_while_a_backup_of_the_app_is_running(tmp_path, health, capsys):
+    from npd.backup import _only_backup_of
+
+    paths = set_up(tmp_path)
+    data = paths.data_dir("coach")
+    before = tree(data)
+    runner = SnapshotRunner(data)
+    with _only_backup_of("coach", paths):
+        assert do_restore(paths, runner) == 1
+    assert "a backup of coach is running; try again when it finishes" in capsys.readouterr().err
+    assert systemctl_calls(runner) == []
+    assert tree(data) == before
+    assert leftovers(paths) == []
+
+
+def test_restore_holds_the_backup_lock_while_it_swaps(tmp_path, health, monkeypatch):
+    from npd.backup import _AlreadyRunning, _only_backup_of
+
+    paths = set_up(tmp_path)
+    data = paths.data_dir("coach")
+    blocked = []
+    real_swap = restore_module._swap
+
+    def swap(*args, **kw):
+        try:
+            with _only_backup_of("coach", paths):
+                blocked.append(False)
+        except _AlreadyRunning:
+            blocked.append(True)
+        return real_swap(*args, **kw)
+
+    monkeypatch.setattr(restore_module, "_swap", swap)
+    assert do_restore(paths, SnapshotRunner(data)) == 0
+    assert blocked == [True]
+    with _only_backup_of("coach", paths):  # released afterwards
+        pass
