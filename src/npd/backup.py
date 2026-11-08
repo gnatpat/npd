@@ -13,7 +13,7 @@ import sys
 import urllib.request
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
@@ -47,15 +47,22 @@ def _status_file(app: str, paths: Paths) -> Path:
     return paths.backup_state / f"{app}.json"
 
 
+def _timestamp(raw: str) -> datetime:
+    # npd writes UTC with an offset; a hand-edited time without one is read
+    # as UTC too, rather than failing every comparison with an aware now.
+    when = datetime.fromisoformat(raw)
+    return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
+
+
 def read_status(app: str, paths: Paths) -> BackupStatus | None:
     f = _status_file(app, paths)
     if not f.exists():
         return None
     raw = json.loads(f.read_text())
     return BackupStatus(
-        last_run=datetime.fromisoformat(raw["last_run"]),
+        last_run=_timestamp(raw["last_run"]),
         ok=raw["ok"],
-        last_success=datetime.fromisoformat(raw["last_success"]) if raw["last_success"] else None,
+        last_success=_timestamp(raw["last_success"]) if raw["last_success"] else None,
         error=raw["error"],
     )
 
@@ -247,7 +254,7 @@ def _back_up(config: AppConfig, repo: Path, *, paths: Paths, runner: Runner, pin
         url = template.replace("{app}", app)
         try:
             ping(url)
-        except (OSError, ValueError) as exc:
+        except Exception as exc:  # any failure to ping is only a warning
             print(
                 f"warning: {app} backed up, but the success URL {url} could not be reached: {exc}",
                 file=sys.stderr,
@@ -293,11 +300,14 @@ def _mask(value: str) -> str:
 def setup(
     *,
     paths: Paths,
-    prompt: Callable[[str, str], str],
+    prompt: Callable[..., str],
     which: Callable[[str], str | None] = shutil.which,
 ) -> int:
     """Fill in the backup env file. It is a plain KEY=VALUE file the owner may
-    just as well edit or copy between servers by hand; this is a helper."""
+    just as well edit or copy between servers by hand; this is a helper.
+
+    `prompt(key, text, secret_input=...)` hides what is typed only for the
+    secrets, so a long repository URL can be checked as it is entered."""
     if which("restic") is None:
         print(
             "error: restic is not installed; run `sudo apt install restic` and try again",
@@ -311,7 +321,7 @@ def setup(
     def ask(key: str, label: str, *, secret: bool, extra: str = "") -> str:
         old = current.get(key)
         shown = f" [current: {_mask(old) if secret else old}, empty keeps it]" if old else ""
-        return prompt(key, f"{label}{shown}{extra}").strip()
+        return prompt(key, f"{label}{shown}{extra}", secret_input=secret).strip()
 
     def keep_or_set(key: str, answer: str) -> None:
         if answer:

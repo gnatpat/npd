@@ -118,14 +118,15 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _prompt(name: str, description: str) -> str:
+def _prompt(name: str, description: str, *, secret_input: bool = True) -> str:
     if not sys.stdin.isatty():
         # e.g. a deploy triggered from CI: there is nobody to type it.
         raise ValueError(
             f"{name} ({description}) has no value yet and there is no terminal "
             "to ask for it; run the same npd command by hand once to enter it"
         )
-    return getpass.getpass(f"{name} ({description}): ")
+    ask = getpass.getpass if secret_input else input
+    return ask(f"{name} ({description}): ")
 
 
 def _confirm(message: str) -> bool:

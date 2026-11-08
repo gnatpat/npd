@@ -510,6 +510,36 @@ def test_a_damaged_status_file_counts_as_never_backed_up(tmp_path):
     assert "never" in health(CONFIG, paths, NOW)
 
 
+def test_a_hand_edited_status_file_without_a_timezone_is_read_as_utc(tmp_path):
+    from npd.backup import status_text
+
+    paths = Paths.under(tmp_path)
+    paths.backup_state.mkdir(parents=True)
+    (paths.backup_state / "coach.json").write_text(json.dumps({
+        "last_run": "2026-11-08T00:15:00", "ok": True,
+        "last_success": "2026-11-08T00:15:00", "error": None,
+    }))
+    assert health(CONFIG, paths, NOW) is None
+    assert describe_status(read_status("coach", paths), NOW) == "3h ago"
+    assert status_text("coach", paths, NOW) == "3h ago"
+
+
+def test_a_success_url_failing_with_any_error_is_only_a_warning(tmp_path, capsys):
+    import http.client
+
+    paths = set_up(tmp_path, env={
+        "NPD_BACKUP_REPOSITORY": "s3:https://r2.example/backups", "RESTIC_PASSWORD": "pw",
+        "NPD_BACKUP_SUCCESS_URL": "https://ping.example.com/{app}",
+    })
+
+    def ping(url):
+        raise http.client.HTTPException("got more than 100 headers")  # not an OSError
+
+    assert backup(paths, RecordingRunner(), ping=ping) == 0
+    assert "could not be reached" in capsys.readouterr().err
+    assert read_status("coach", paths).ok
+
+
 def test_describe_status_is_short(tmp_path):
     paths = Paths.under(tmp_path)
     assert describe_status(None, NOW) == "never"
@@ -525,10 +555,12 @@ from npd import backup as backup_module  # noqa: E402
 from npd.secrets import read_env_file  # noqa: E402
 
 
-def answering(answers: dict, asked: dict | None = None):
-    def prompt(name, description):
+def answering(answers: dict, asked: dict | None = None, secret: dict | None = None):
+    def prompt(name, description, *, secret_input):
         if asked is not None:
             asked[name] = description
+        if secret is not None:
+            secret[name] = secret_input
         return answers.get(name, "")
 
     return prompt
@@ -577,7 +609,7 @@ def test_setup_rejects_a_success_url_without_app_placeholder(tmp_path, capsys):
     paths = Paths.under(tmp_path)
     replies = iter(["https://ping.example.com/fixed", "https://ping.example.com/{app}"])
 
-    def prompt(name, description):
+    def prompt(name, description, *, secret_input):
         if name == "NPD_BACKUP_SUCCESS_URL":
             return next(replies)
         return FULL_ANSWERS[name]
@@ -592,6 +624,36 @@ def test_setup_allows_no_success_url(tmp_path):
     answers = {**FULL_ANSWERS, "NPD_BACKUP_SUCCESS_URL": ""}
     assert backup_module.setup(paths=paths, prompt=answering(answers), which=HAS_RESTIC) == 0
     assert "NPD_BACKUP_SUCCESS_URL" not in read_env_file(paths.backup_env)
+
+
+def test_setup_hides_only_the_secrets_as_they_are_typed(tmp_path):
+    paths = Paths.under(tmp_path)
+    secret: dict = {}
+    assert backup_module.setup(
+        paths=paths, prompt=answering(FULL_ANSWERS, secret=secret), which=HAS_RESTIC
+    ) == 0
+    assert secret == {
+        "NPD_BACKUP_REPOSITORY": False,
+        "AWS_ACCESS_KEY_ID": True,
+        "AWS_SECRET_ACCESS_KEY": True,
+        "RESTIC_PASSWORD": True,
+        "NPD_BACKUP_SUCCESS_URL": False,
+    }
+
+
+def test_cli_prompt_shows_what_is_typed_unless_it_is_secret(monkeypatch):
+    monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda text: "visible")
+    monkeypatch.setattr(cli.getpass, "getpass", lambda text: "hidden")
+    assert cli._prompt("NPD_BACKUP_REPOSITORY", "repository", secret_input=False) == "visible"
+    assert cli._prompt("RESTIC_PASSWORD", "password", secret_input=True) == "hidden"
+    assert cli._prompt("COLLECTION_PASSWORD", "password") == "hidden"
+
+
+def test_cli_prompt_refuses_without_a_terminal_even_for_a_visible_value(monkeypatch):
+    monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: False)
+    with pytest.raises(ValueError, match="no terminal"):
+        cli._prompt("NPD_BACKUP_REPOSITORY", "repository", secret_input=False)
 
 
 def test_setup_says_how_to_install_restic_when_missing(tmp_path, capsys):
