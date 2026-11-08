@@ -16,7 +16,7 @@ from npd.build import run_step
 from npd.config import RESERVED_ENV_KEYS, AppConfig, ConfigError, parse_config
 from npd.gitrepo import clone, head_commit, pull_ff_only, remote_url, repo_url
 from npd.health import wait_healthy
-from npd.paths import ARTIFACT_KINDS, BACKUP_SERVICE, BACKUP_TIMER, Paths
+from npd.paths import ARTIFACT_KINDS, BACKUP_SERVICE, BACKUP_TIMER, ArtifactKind, Paths
 from npd.ports import allocate_port, ports_in_use
 from npd.reconcile import (
     Change,
@@ -49,25 +49,43 @@ def installed_apps(paths: Paths) -> list[str]:
     return sorted(names)
 
 
-def _backup_timer_name(name: str) -> str:
-    return f"{BACKUP_TIMER.prefix}{name}{BACKUP_TIMER.suffix}"
+def _backup_unit_name(kind: ArtifactKind, name: str) -> str:
+    return f"{kind.prefix}{name}{kind.suffix}"
 
 
 def _disable_backup_timer(name: str, *, paths: Paths, runner: Runner) -> None:
     """Stop the nightly timer, if this app has one on disk. Must run BEFORE
     its files are removed: `disable` needs the unit file to find the symlink
-    it created, and removing the file first would leave a dangling link."""
+    it created, and removing the file first would leave a dangling link.
+    Both units are named, since both were linked."""
     if BACKUP_TIMER.file(paths, name).exists():
         runner.run(
-            ["sudo", SYSTEMCTL, "disable", "--now", _backup_timer_name(name)],
+            [
+                "sudo", SYSTEMCTL, "disable", "--now",
+                _backup_unit_name(BACKUP_TIMER, name), _backup_unit_name(BACKUP_SERVICE, name),
+            ],
             check=False,
         )
 
 
-def _enable_backup_timer(name: str, *, paths: Paths, runner: Runner) -> None:
-    for kind in (BACKUP_SERVICE, BACKUP_TIMER):
-        runner.run(["sudo", SYSTEMCTL, "link", str(kind.file(paths, name))], check=False)
-    runner.run(["sudo", SYSTEMCTL, "enable", "--now", _backup_timer_name(name)])
+def _enable_backup_timer(name: str, *, paths: Paths, runner: Runner) -> str | None:
+    """Link both backup units and start the timer. Returns why it failed, as
+    a warning, rather than raising: backups never fail a deploy."""
+    timer = _backup_unit_name(BACKUP_TIMER, name)
+    try:
+        for kind in (BACKUP_SERVICE, BACKUP_TIMER):
+            runner.run(["sudo", SYSTEMCTL, "link", str(kind.file(paths, name))], check=False)
+        result = runner.run(["sudo", SYSTEMCTL, "enable", "--now", timer], check=False)
+    except OSError as exc:
+        why = str(exc)
+    else:
+        if result.returncode == 0:
+            return None
+        why = (result.stderr or "").strip() or f"exit {result.returncode}"
+    return (
+        f"{name}: the nightly backup timer could not be enabled ({why}); its backups will "
+        f"not run until it is. Try `sudo systemctl enable --now {timer}`"
+    )
 
 
 def _check_route_free(config: AppConfig, *, paths: Paths) -> None:
@@ -265,12 +283,10 @@ def _deploy(
         _disable_backup_timer(config.name, paths=paths, runner=runner)
     actions = apply_changes(changes, runner=runner)
     _report_actions(config.name, actions)
-    if config.backup is not None:
-        _enable_backup_timer(config.name, paths=paths, runner=runner)
 
     if config.is_static:
         print(f"{config.name}: published")
-        _warn_about_backups(config, paths)
+        _finish_backups(config, paths=paths, runner=runner)
         return 0
 
     unit = paths.systemd_unit_file(config.name)
@@ -300,21 +316,33 @@ def _deploy(
     assert port is not None
     health_path = config.service.health_path if config.service else None
     print(_waiting_message(config.name, port, health_path), flush=True)
-    if not wait_healthy(port, health_path):
+    healthy = wait_healthy(port, health_path)
+    if healthy:
+        print(f"{config.name}: healthy on port {port}")
+    else:
         print(f"{config.name}: FAILED health check on port {port}", flush=True)
         # The service is deliberately left running either way.
         _tail_journal(config.name)
-        return 1
-
-    print(f"{config.name}: healthy on port {port}")
-    _warn_about_backups(config, paths)
-    return 0
+    # Even after a failed health check: the app's data still needs backing up.
+    _finish_backups(config, paths=paths, runner=runner)
+    return 0 if healthy else 1
 
 
-def _warn_about_backups(config: AppConfig, paths: Paths) -> None:
-    warning = backup.health(config, paths, datetime.now(timezone.utc))
-    if warning is None:
+def _finish_backups(config: AppConfig, *, paths: Paths, runner: Runner) -> None:
+    """The last step of a deploy, after the app is live: start the backup
+    timer and say if backups are not healthy. Only ever warns; nothing here
+    changes a deploy's outcome."""
+    if config.backup is None:
         return
+    timer_warning = _enable_backup_timer(config.name, paths=paths, runner=runner)
+    if timer_warning:
+        _print_backup_warning(timer_warning)
+    health_warning = backup.health(config, paths, datetime.now(timezone.utc))
+    if health_warning:
+        _print_backup_warning(health_warning)
+
+
+def _print_backup_warning(warning: str) -> None:
     if os.environ.get("NPD_ANNOTATE") == "github":
         print(f"::warning title=npd backup::{warning}", flush=True)
     else:

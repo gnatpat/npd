@@ -1024,7 +1024,9 @@ def test_dropping_backup_disables_the_timer_and_removes_its_files(tmp_path):
     runner = Watching()
     assert update("pokemon", paths=paths, runner=runner, prompt=answer()) == 0
     assert seen == [(True, True)]
-    assert runner.ran("disable --now npd-backup-pokemon.timer")
+    assert runner.ran(
+        f"sudo {SYSTEMCTL_BIN} disable --now npd-backup-pokemon.timer npd-backup-pokemon.service"
+    )
     assert not service.exists() and not timer.exists()
     assert paths.systemd_unit_file("pokemon").exists()
 
@@ -1047,8 +1049,84 @@ def test_remove_disables_the_backup_timer(tmp_path):
     runner = Watching()
     assert remove("pokemon", paths=paths, runner=runner, purge=False, confirm=lambda m: True) == 0
     assert seen == [True]
-    assert runner.ran("disable --now npd-backup-pokemon.timer")
+    assert runner.ran(
+        f"sudo {SYSTEMCTL_BIN} disable --now npd-backup-pokemon.timer npd-backup-pokemon.service"
+    )
     assert not service.exists() and not timer.exists()
+
+
+ENABLE_TIMER = f"sudo {SYSTEMCTL_BIN} enable --now npd-backup-pokemon.timer"
+
+
+def test_the_backup_timer_is_enabled_after_the_app_is_restarted_and_healthy(
+    tmp_path, monkeypatch
+):
+    paths = Paths.under(tmp_path)
+    make_repo(paths, "pokemon", BACKUP_TOML)
+    runner = RecordingRunner()
+    checked_at = []
+    monkeypatch.setattr(
+        "npd.commands.wait_healthy", lambda *a, **k: checked_at.append(len(runner.calls)) or True
+    )
+    assert install("pokemon", paths=paths, runner=runner, prompt=answer()) == 0
+    cmds = [" ".join(c) for c in runner.calls]
+    assert cmds.index(f"sudo {SYSTEMCTL_BIN} restart pokemon") < cmds.index(ENABLE_TIMER)
+    (calls_before_health_check,) = checked_at
+    assert cmds.index(ENABLE_TIMER) >= calls_before_health_check
+
+
+def test_a_backup_timer_that_cannot_be_enabled_is_a_warning_not_a_failed_deploy(
+    tmp_path, capsys, monkeypatch
+):
+    monkeypatch.delenv("NPD_ANNOTATE", raising=False)
+    paths = Paths.under(tmp_path)
+    make_repo(paths, "pokemon", BACKUP_TOML)
+    runner = RecordingRunner(results={"enable --now npd-backup-pokemon.timer": 1})
+    assert install("pokemon", paths=paths, runner=runner, prompt=answer()) == 0
+    assert runner.ran(f"sudo {SYSTEMCTL_BIN} restart pokemon")
+    out = capsys.readouterr().out
+    assert "pokemon: healthy on port 8151" in out
+    assert "warning: pokemon: the nightly backup timer could not be enabled" in out
+
+
+def test_under_the_deploy_hook_a_timer_that_cannot_be_enabled_is_an_annotation(
+    tmp_path, capsys, monkeypatch
+):
+    monkeypatch.setenv("NPD_ANNOTATE", "github")
+    paths = Paths.under(tmp_path)
+    make_repo(paths, "pokemon", BACKUP_TOML)
+    runner = RecordingRunner(results={"enable --now npd-backup-pokemon.timer": 1})
+    assert install("pokemon", paths=paths, runner=runner, prompt=answer()) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert any(
+        line.startswith("::warning title=npd backup::pokemon: the nightly backup timer")
+        for line in lines
+    )
+
+
+def test_the_backup_timer_is_enabled_even_when_the_app_fails_its_health_check(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr("npd.commands.wait_healthy", lambda *a, **k: False)
+    monkeypatch.setattr("npd.commands._tail_journal", lambda name: None)
+    paths = Paths.under(tmp_path)
+    make_repo(paths, "pokemon", BACKUP_TOML)
+    runner = RecordingRunner()
+    assert install("pokemon", paths=paths, runner=runner, prompt=answer()) == 1
+    assert runner.ran(ENABLE_TIMER)  # the data still needs backing up
+
+
+def test_a_static_app_with_backup_enables_its_timer(tmp_path):
+    paths = Paths.under(tmp_path)
+    toml = STATIC_TOML + '[backup]\npaths = ["$NPD_DATA_DIR"]\n'
+    make_repo(paths, "boggle", toml, static=True)
+    runner = RecordingRunner(stdout={"rev-parse": "abc123def4567890\n"})
+    assert install("boggle", paths=paths, runner=runner, prompt=answer()) == 0
+    service, timer = _backup_files(paths, "boggle")
+    assert service.exists() and timer.exists()
+    cmds = [" ".join(c) for c in runner.calls]
+    assert f"sudo {SYSTEMCTL_BIN} link {timer}" in cmds
+    assert f"sudo {SYSTEMCTL_BIN} enable --now npd-backup-boggle.timer" in cmds
 
 
 def _with_backup_env(paths: Paths) -> None:
