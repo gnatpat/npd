@@ -2,10 +2,13 @@ import argparse
 import getpass
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 from npd import commands
-from npd.config import ConfigError, parse_config
+from npd.backup import run_backup
+from npd.backup_plan import describe, plan_backup
+from npd.config import RESERVED_APP_NAMES, ConfigError, parse_config
 from npd.check import github_outputs, run_checks
 from npd.dev import DEFAULT_DEV_PORT, run_dev
 from npd.gitrepo import DirtyRepo
@@ -83,6 +86,17 @@ def build_parser() -> argparse.ArgumentParser:
         "--github-outputs",
         action="store_true",
         help="print the tools the checks need, as GitHub step outputs, and run nothing",
+    )
+
+    p = sub.add_parser("backup", help="back up an app's data to restic")
+    # `npd backup <app>`, or `npd backup setup` / `npd backup list <app>`:
+    # config.RESERVED_APP_NAMES keeps an app from being called either.
+    p.add_argument("target", metavar="app")
+    p.add_argument("app", nargs="?", help=argparse.SUPPRESS)
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="list every file the backup would cover, and how, and run nothing",
     )
 
     return parser
@@ -211,6 +225,9 @@ def _dispatch(args: argparse.Namespace, paths: Paths) -> int:
             confirm=_confirm,
         )
 
+    if args.command == "backup":
+        return _backup(args, paths=paths, runner=runner)
+
     if args.command == "dev":
         repo = Path.cwd()
         config = parse_config(
@@ -234,6 +251,27 @@ def _dispatch(args: argparse.Namespace, paths: Paths) -> int:
         return run_checks(config, repo)
 
     return 2
+
+
+def _backup(args: argparse.Namespace, *, paths: Paths, runner: RealRunner) -> int:
+    # Takes no deploy lock: a long first upload must not hold up deploys.
+    if args.target in RESERVED_APP_NAMES:
+        print(f"npd backup {args.target} is not implemented yet", file=sys.stderr)
+        return 2
+    if args.app is not None:
+        print(f"npd backup takes one app name, not {args.target} {args.app}", file=sys.stderr)
+        return 2
+    config, repo = commands.load_app(_validated(args.target), paths=paths, runner=runner)
+    if args.dry_run:
+        if config.backup is None:
+            print(f"{config.name} has no [backup] in its npd.toml; nothing to back up")
+            return 0
+        plan = plan_backup(config.backup, repo=repo, data_dir=paths.data_dir(config.name))
+        print(describe(plan))
+        return 0
+    return run_backup(
+        config, repo, paths=paths, runner=runner, now=lambda: datetime.now(timezone.utc)
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

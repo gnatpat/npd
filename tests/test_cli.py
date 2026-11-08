@@ -39,6 +39,10 @@ def test_parser_accepts_every_documented_command():
         ["dev", "--prefix", "--build", "--port", "9000"],
         ["check"],
         ["check", "--github-outputs"],
+        ["backup", "pokemon"],
+        ["backup", "pokemon", "--dry-run"],
+        ["backup", "setup"],
+        ["backup", "list", "pokemon"],
     ):
         assert parser.parse_args(argv) is not None
 

@@ -48,3 +48,15 @@ DATA_ROOT = Path(os.environ.get("NPD_DATA_ROOT") or Path.home() / "app-data")
 # is to end a build that has pushed a small box into thrashing, which otherwise
 # never finishes and keeps the box unusable until someone kills it by hand.
 BUILD_TIMEOUT = float(os.environ.get("NPD_BUILD_TIMEOUT", "600"))
+
+# Backups (`npd backup`). The env file holds restic's repository base, its
+# password and the storage keys, written once per server by `npd backup setup`.
+BACKUP_ENV_FILE = Path(os.environ.get("NPD_BACKUP_ENV_FILE", "/etc/npd/backup.env"))
+# Per-app status files (<app>.json) and the staging folder for sqlite copies.
+# Outside every data folder, so a status file is never itself backed up or
+# restored over.
+BACKUP_STATE_DIR = Path(
+    os.environ.get("NPD_BACKUP_STATE_DIR") or Path.home() / ".local/state/npd/backup"
+)
+# Retention, applied with `restic forget --prune` after every backup.
+BACKUP_KEEP = {"daily": 7, "weekly": 4, "monthly": 12}

@@ -77,6 +77,8 @@ class Paths:
     nginx: Path
     static: Path
     data: Path
+    backup_env: Path
+    backup_state: Path
 
     @classmethod
     def default(cls) -> "Paths":
@@ -87,6 +89,8 @@ class Paths:
             nginx=settings.NGINX_SNIPPET_DIR,
             static=settings.STATIC_DIR,
             data=settings.DATA_ROOT,
+            backup_env=settings.BACKUP_ENV_FILE,
+            backup_state=settings.BACKUP_STATE_DIR,
         )
 
     @classmethod
@@ -98,6 +102,8 @@ class Paths:
             nginx=root / "etc/nginx/npd.d",
             static=root / "var/www/npd",
             data=root / "app-data",
+            backup_env=root / "etc/npd/backup.env",
+            backup_state=root / "state/npd/backup",
         )
 
     def systemd_unit_file(self, name: str) -> Path:
