@@ -213,6 +213,7 @@ def _deploy(
         port = allocate_port(paths, name=config.name, pinned=config.service.port)
 
     _collect_secrets(config, paths=paths, prompt=prompt)
+    paths.data_dir(config.name).mkdir(mode=0o700, parents=True, exist_ok=True)
     _run_build(config, repo)
 
     # There is no state file recording what commit a running process was
@@ -675,7 +676,7 @@ def remove(
         # live build and its rollback copy behind forever. published_paths
         # only ever matches this exact name or a "<name>-" prefix, so a
         # differently-named app's files are never at risk.
-        targets = [clone, env_file] + published_paths(name, paths)
+        targets = [clone, env_file, paths.data_dir(name)] + published_paths(name, paths)
         existing = [t for t in targets if t.exists() or t.is_symlink()]
         listing = "\n".join(f"  {t}" for t in existing)
         if not existing or not confirm(f"permanently delete:\n{listing}\n"):

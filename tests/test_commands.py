@@ -885,3 +885,41 @@ def test_secret_set_rejects_a_name_that_is_not_an_environment_variable(tmp_path)
             set_secret(
                 "crochet", bad, paths=paths, runner=RecordingRunner(), prompt=answer()
             )
+
+
+def test_deploy_creates_the_data_dir_owner_only(tmp_path):
+    import stat
+
+    paths = Paths.under(tmp_path)
+    make_repo(paths, "pokemon", POKEMON_TOML)
+    install("pokemon", paths=paths, runner=RecordingRunner(), prompt=answer())
+    data = paths.data_dir("pokemon")
+    assert data.is_dir()
+    assert stat.S_IMODE(data.stat().st_mode) == 0o700
+
+    (data / "keep.db").write_text("precious")
+    update("pokemon", paths=paths, runner=RecordingRunner(), prompt=answer())
+    assert (data / "keep.db").read_text() == "precious"
+
+
+def test_purge_lists_and_deletes_the_data_dir(tmp_path):
+    from npd.commands import remove
+
+    paths = Paths.under(tmp_path)
+    make_repo(paths, "pokemon", POKEMON_TOML)
+    install("pokemon", paths=paths, runner=RecordingRunner(), prompt=answer())
+    data = paths.data_dir("pokemon")
+    (data / "keep.db").write_text("precious")
+
+    asked = []
+
+    def decline(message):
+        asked.append(message)
+        return False
+
+    remove("pokemon", paths=paths, runner=RecordingRunner(), purge=True, confirm=decline)
+    assert str(data) in asked[0]
+    assert data.exists()
+
+    remove("pokemon", paths=paths, runner=RecordingRunner(), purge=True, confirm=lambda m: True)
+    assert not data.exists()

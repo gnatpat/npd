@@ -427,6 +427,14 @@ def test_port_in_secrets_is_rejected():
         )
 
 
+def test_npd_data_dir_is_reserved():
+    with pytest.raises(ConfigError, match="NPD_DATA_DIR"):
+        parse_config(
+            '[service]\nstart = "run"\n[env]\nNPD_DATA_DIR = "x"\n',
+            repo_name="pokemon",
+        )
+
+
 # --- IMPORTANT 1: service.port must be in the unprivileged range
 
 

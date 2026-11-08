@@ -11,6 +11,9 @@ from npd.runner import Runner
 from npd.secrets import missing_secrets, read_env_file
 
 DEFAULT_DEV_PORT = 8000
+# Inside the checkout (gitignored by the app) so dev data never touches the
+# server-style data root.
+DEV_DATA_DIR = ".npd-data"
 
 
 class MissingSecrets(Exception):
@@ -24,7 +27,7 @@ class MissingSecrets(Exception):
 
 
 def resolve_env(
-    config: AppConfig, dotenv: dict[str, str], *, port: int
+    config: AppConfig, dotenv: dict[str, str], *, port: int, repo: Path
 ) -> dict[str, str]:
     """The environment `npd dev` runs the app with. Fails up front when a
     declared secret has no value, rather than letting the app die confusingly."""
@@ -38,6 +41,9 @@ def resolve_env(
     # Safe to set PORT last and unconditionally: config.py reserves PORT and
     # PATH, so neither [env] nor [secrets] can contain them.
     env["PORT"] = str(port)
+    data_dir = repo / DEV_DATA_DIR
+    data_dir.mkdir(exist_ok=True)
+    env["NPD_DATA_DIR"] = str(data_dir)
     return env
 
 
@@ -63,7 +69,7 @@ def run_dev(
     runner: Runner,
 ) -> int:
     """Run the app in the foreground. Returns the child's exit code."""
-    env = resolve_env(config, read_env_file(repo / ".env"), port=port)
+    env = resolve_env(config, read_env_file(repo / ".env"), port=port, repo=repo)
 
     if build and config.build:
         workdir = repo / config.build.workdir if config.build.workdir else repo

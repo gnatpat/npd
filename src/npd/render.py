@@ -89,6 +89,7 @@ _UNIT_TEMPLATE = (
     "WorkingDirectory={workdir}\n"
     'Environment="PATH={unit_path}"\n'
     'Environment="PORT={port}"\n'
+    'Environment="NPD_DATA_DIR={data_dir}"\n'
     "{commit_line}"
     "{var_block}"
     "ExecStart=/bin/bash -c 'exec {start}'\n"
@@ -109,6 +110,7 @@ _UNIT_TEMPLATE = (
 _SANDBOX_TEMPLATE = (
     "ProtectHome=tmpfs\n"
     "BindPaths={clone}\n"
+    "BindPaths={data_dir}\n"
     "InaccessiblePaths=-{env_dir}\n"
     "ProtectSystem=strict\n"
     "PrivateTmp=yes\n"
@@ -152,7 +154,9 @@ def render_systemd_unit(
 
     sandbox_block = (
         _SANDBOX_TEMPLATE.format(
-            clone=paths.clone_dir(config.name), env_dir=paths.env
+            clone=paths.clone_dir(config.name),
+            data_dir=paths.data_dir(config.name),
+            env_dir=paths.env,
         )
         if config.service.sandbox
         else ""
@@ -166,6 +170,7 @@ def render_systemd_unit(
         workdir=workdir,
         unit_path=settings.UNIT_PATH,
         port=port,
+        data_dir=paths.data_dir(config.name),
         commit_line=commit_line,
         sandbox_block=sandbox_block,
         var_block=var_block,

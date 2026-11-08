@@ -8,7 +8,7 @@ from npd.paths import app_name_error
 VALID_TYPES = ("service", "static")
 NGINX_PATH_PATTERN = re.compile(r"^[A-Za-z0-9/_.~-]+$")
 BODY_SIZE_PATTERN = re.compile(r"^\d+[kKmMgG]?$")
-RESERVED_ENV_KEYS = ("PORT", "PATH")
+RESERVED_ENV_KEYS = ("PORT", "PATH", "NPD_DATA_DIR")
 MIN_UNPRIVILEGED_PORT = 1024
 MAX_PORT = 65535
 
@@ -31,20 +31,22 @@ def _has_invalid_chars(value: str) -> str | None:
 
 
 def _check_reserved_names(env: dict[str, str], secrets: dict[str, str]) -> None:
-    """Reject PORT/PATH in either [env] or [secrets]: PORT is assigned by
+    """Reject PORT, PATH and NPD_DATA_DIR in either [env] or [secrets]: PORT is assigned by
     npd and PATH is set explicitly in the generated unit, so an app
     declaring either would silently fight the generated values."""
     for key in env:
         if key in RESERVED_ENV_KEYS:
             raise ConfigError(
-                f"{key!r} may not be set in [env]; PORT is assigned by npd "
-                "and PATH is set explicitly in the generated unit"
+                f"{key!r} may not be set in [env]; PORT is assigned by npd, "
+                "PATH is set explicitly in the generated unit, and NPD_DATA_DIR is the "
+                "app's data folder, which npd creates and backs up"
             )
     for key in secrets:
         if key in RESERVED_ENV_KEYS:
             raise ConfigError(
-                f"{key!r} may not be set in [secrets]; PORT is assigned by npd "
-                "and PATH is set explicitly in the generated unit"
+                f"{key!r} may not be set in [secrets]; PORT is assigned by npd, "
+                "PATH is set explicitly in the generated unit, and NPD_DATA_DIR is the "
+                "app's data folder, which npd creates and backs up"
             )
 
 

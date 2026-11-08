@@ -164,7 +164,10 @@ def test_commit_is_stamped_right_after_port_when_given():
     out = render_systemd_unit(
         parse_config(POKEMON, repo_name="pokemon"), 8151, PATHS, commit="a" * 40
     )
-    assert f'Environment="PORT=8151"\nEnvironment="NPD_COMMIT={"a" * 40}"\n' in out
+    assert (
+        'Environment="NPD_DATA_DIR=/srv/test/app-data/pokemon"\n'
+        f'Environment="NPD_COMMIT={"a" * 40}"\n'
+    ) in out
 
 
 def test_no_commit_line_when_commit_is_none_or_empty():
@@ -214,3 +217,18 @@ def test_a_sandboxed_unit_is_read_only_elsewhere_and_resource_capped():
         "CPUQuota=50%",
     ):
         assert f"{line}\n" in out
+
+
+def test_every_unit_carries_its_data_dir():
+    assert (
+        'Environment="PORT=8151"\n'
+        'Environment="NPD_DATA_DIR=/srv/test/app-data/pokemon"\n'
+    ) in unit()
+
+
+def test_a_sandboxed_unit_can_write_its_data_dir():
+    out = unit(SANDBOXED)
+    assert (
+        "BindPaths=/srv/test/apps/pokemon\n"
+        "BindPaths=/srv/test/app-data/pokemon\n"
+    ) in out

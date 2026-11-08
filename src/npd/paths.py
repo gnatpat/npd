@@ -76,6 +76,7 @@ class Paths:
     units: Path
     nginx: Path
     static: Path
+    data: Path
 
     @classmethod
     def default(cls) -> "Paths":
@@ -85,6 +86,7 @@ class Paths:
             units=settings.ETC_SYSTEMD_DIR,
             nginx=settings.NGINX_SNIPPET_DIR,
             static=settings.STATIC_DIR,
+            data=settings.DATA_ROOT,
         )
 
     @classmethod
@@ -95,6 +97,7 @@ class Paths:
             units=root / "etc/npd/systemd",
             nginx=root / "etc/nginx/npd.d",
             static=root / "var/www/npd",
+            data=root / "app-data",
         )
 
     def systemd_unit_file(self, name: str) -> Path:
@@ -112,3 +115,6 @@ class Paths:
 
     def clone_dir(self, name: str) -> Path:
         return self.apps / name
+
+    def data_dir(self, name: str) -> Path:
+        return self.data / name

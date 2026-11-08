@@ -39,6 +39,9 @@ ETC_ENV_DIR = Path(os.environ.get("NPD_ETC_ENV_DIR", "/etc/npd/env"))
 ETC_SYSTEMD_DIR = Path(os.environ.get("NPD_ETC_SYSTEMD_DIR", "/etc/npd/systemd"))
 NGINX_SNIPPET_DIR = Path(os.environ.get("NPD_NGINX_SNIPPET_DIR", "/etc/nginx/npd.d"))
 STATIC_DIR = Path(os.environ.get("NPD_STATIC_DIR", "/var/www/npd"))
+# Where each app's data folder lives (<DATA_ROOT>/<app>), handed to the app as
+# NPD_DATA_DIR. Outside the clone so a re-clone never takes data with it.
+DATA_ROOT = Path(os.environ.get("NPD_DATA_ROOT") or Path.home() / "app-data")
 
 # How long one build step may run, in seconds, before it is killed and the
 # deploy fails. Generous for a normal build (a frontend takes seconds); its job
