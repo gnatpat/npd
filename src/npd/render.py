@@ -196,19 +196,36 @@ def backup_time(name: str) -> str:
 
 
 def render_backup_service(config: AppConfig, paths: Paths) -> str:
-    """The oneshot service the nightly timer starts. Pure."""
+    """The oneshot service the nightly timer starts. Pure.
+
+    It carries the locations the deploy that rendered it used, so the
+    nightly `npd backup` reads the same data root, status folder and
+    backup.env even when those were overridden by NPD_* settings. The
+    timeout ends a backup stuck on a dead network before the next night's."""
+    locations = "".join(
+        f'Environment="{key}={_escape_unit_percent(str(value))}"\n'
+        for key, value in (
+            ("NPD_DATA_ROOT", paths.data),
+            ("NPD_BACKUP_STATE_DIR", paths.backup_state),
+            ("NPD_BACKUP_ENV_FILE", paths.backup_env),
+        )
+    )
     return (
         f"{MANAGED_HEADER}\n"
         "[Unit]\n"
         f"Description={config.name} nightly backup (managed by npd)\n"
+        "Wants=network-online.target\n"
+        "After=network-online.target\n"
         "\n"
         "[Service]\n"
         "Type=oneshot\n"
         f"User={settings.SERVICE_USER}\n"
         f'Environment="PATH={settings.UNIT_PATH}"\n'
+        f"{locations}"
         f"ExecStart={settings.NPD_COMMAND} backup {config.name}\n"
         "Nice=19\n"
         "IOSchedulingClass=idle\n"
+        "TimeoutStartSec=6h\n"
     )
 
 

@@ -35,14 +35,20 @@ def test_backup_service_renders_exactly():
         f"{MANAGED_HEADER}\n"
         "[Unit]\n"
         "Description=pokemon nightly backup (managed by npd)\n"
+        "Wants=network-online.target\n"
+        "After=network-online.target\n"
         "\n"
         "[Service]\n"
         "Type=oneshot\n"
         f"User={settings.SERVICE_USER}\n"
         f'Environment="PATH={settings.UNIT_PATH}"\n'
+        'Environment="NPD_DATA_ROOT=/srv/test/app-data"\n'
+        'Environment="NPD_BACKUP_STATE_DIR=/srv/test/state/npd/backup"\n'
+        'Environment="NPD_BACKUP_ENV_FILE=/srv/test/etc/npd/backup.env"\n'
         f"ExecStart={settings.NPD_COMMAND} backup pokemon\n"
         "Nice=19\n"
         "IOSchedulingClass=idle\n"
+        "TimeoutStartSec=6h\n"
     )
 
 
