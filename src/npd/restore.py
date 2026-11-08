@@ -277,10 +277,16 @@ class _Aside:
         self.folder = folder
         self.used = False
 
-    def move(self, path: Path) -> None:
+    # Plain copies of a database that came out of the snapshot itself go in
+    # their own subfolder: the live file from the same path is already aside.
+    SNAPSHOT_COPIES = "snapshot-plain-copies"
+
+    def move(self, path: Path, *, under: str | None = None) -> Path:
         self.folder.mkdir(mode=0o700, exist_ok=True)
         self.used = True
-        _move(path, self.folder / path.relative_to("/"))
+        dst = (self.folder / under if under else self.folder) / path.relative_to("/")
+        _move(path, dst)
+        return dst
 
     def clear(self, path: Path) -> None:
         """Empty a declared path. A folder stays (its parent may not be
@@ -323,6 +329,20 @@ def _swap(app: str, snap: _Snapshot, aside: _Aside, *, stopped: bool) -> bool:
                     aside.move(f)
         for path in snap.paths:
             _place(snap.copy_of(path), path)
+        # A snapshot made before npd left a database declared in both `paths`
+        # and `sqlite` to its safe copy (or one whose -wal escaped the
+        # exclude) also holds a plain copy, possibly torn, now just placed
+        # where the safe copy goes. Everything live there was moved aside
+        # above, so whatever is at these paths now came from the snapshot.
+        for _, original in snap.sqlite:
+            for f in _siblings(original):
+                if os.path.lexists(f):
+                    dst = aside.move(f, under=_Aside.SNAPSHOT_COPIES)
+                    print(
+                        f"{app}: the snapshot also held a plain copy of {f}; "
+                        f"moved it to {dst} so the safe copy can go in its place",
+                        flush=True,
+                    )
         for staged, original in snap.sqlite:
             _move(staged, original)
     except BaseException as exc:

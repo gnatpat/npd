@@ -428,6 +428,47 @@ def test_round_trip_with_real_restic(tmp_path):
     assert [p.name for p in look.iterdir()] == [data.parts[1]]
 
 
+@pytest.mark.skipif(shutil.which("restic") is None, reason="restic is not installed")
+def test_round_trip_with_real_restic_of_a_database_declared_as_a_path_and_as_sqlite(tmp_path):
+    config = parse_config(
+        TOML.replace('paths = ["$NPD_DATA_DIR"]', 'paths = ["$NPD_DATA_DIR/coach.db"]'),
+        repo_name="coach",
+    )
+    paths = set_up(tmp_path, env={
+        "NPD_BACKUP_REPOSITORY": str(tmp_path / "repo"), "RESTIC_PASSWORD": "correct horse",
+    })
+    data = paths.data_dir("coach")
+    (data / "coach.db-wal").write_text("live")
+    runner = RealRunner()
+    assert backup(paths, runner, config=config) == 0
+
+    env = restic_env("coach", paths)
+    listing = subprocess.run(
+        ["restic", "ls", "--json", "latest"], env=env, capture_output=True, text=True, check=True
+    ).stdout
+    files = {json.loads(line).get("path") for line in listing.splitlines() if line.strip()}
+    # Only the safe copy: no plain (possibly torn) copy of the database or its -wal.
+    assert not any(f and f.startswith(str(data / "coach.db")) for f in files)
+
+    con = sqlite3.connect(data / "coach.db")
+    con.execute("insert into t values ('c')")
+    con.commit()
+    con.close()
+    (data / "coach.db-wal").write_text("live")
+    when = datetime(2026, 11, 8, 9, 30)
+    assert restore(
+        config, paths.clone_dir("coach"), paths=paths, runner=runner,
+        confirm=lambda message: True, now=lambda: when,
+    ) == 0
+    assert sorted(f.name for f in data.iterdir()) == ["coach.db", "notes.txt"]
+    assert (data / "notes.txt").read_text() == "hello"  # not declared, so never touched
+    con = sqlite3.connect(data / "coach.db")
+    assert [r for (r,) in con.execute("select v from t order by v")] == ["a", "b"]
+    con.close()
+    aside = paths.data / "coach.before-restore-2026-11-08T0930" / data.relative_to("/")
+    assert sorted(f.name for f in aside.iterdir()) == ["coach.db", "coach.db-wal"]
+
+
 def test_health_is_quiet_after_a_recent_success(tmp_path):
     paths = Paths.under(tmp_path)
     write_status("coach", paths, ok=True, when=NOW - timedelta(hours=9), error=None)

@@ -261,6 +261,33 @@ def test_restore_moves_aside_the_wal_of_a_database_outside_the_declared_folders(
     assert rows(db) == ["snap1", "snap2"]
 
 
+def test_a_plain_copy_of_a_database_in_the_snapshot_is_moved_aside_for_the_safe_copy(
+    tmp_path, health, capsys
+):
+    # Snapshots made before npd left a database declared in both `paths`
+    # and `sqlite` to the safe copy hold a plain (possibly torn) copy too.
+    paths = set_up(tmp_path)
+    data = paths.data_dir("coach")
+
+    def build(target):
+        build_snapshot(target, data)
+        copy = target / data.relative_to("/")
+        make_db(copy / "coach.db", rows=["torn"])
+        (copy / "coach.db-wal").write_text("snapshot wal")
+        touch_all(target, SNAPSHOT_TIME)
+
+    assert do_restore(paths, SnapshotRunner(data, build=build)) == 0
+    assert set(tree(data)) == {"coach.db", "notes.txt", "sub/deep.txt"}
+    assert rows(data / "coach.db") == ["snap1", "snap2"]
+    aside = paths.data / ASIDE_NAME
+    assert rows(aside / data.relative_to("/") / "coach.db") == ["live"]
+    plain = aside / "snapshot-plain-copies" / data.relative_to("/")
+    assert Path(f"{plain / 'coach.db'}-wal").read_text() == "snapshot wal"
+    assert rows(plain / "coach.db") == ["torn"]
+    assert "snapshot-plain-copies" in capsys.readouterr().out
+    assert leftovers(paths) == []
+
+
 def test_restore_asks_again_when_the_snapshot_paths_differ_from_the_config(tmp_path, health):
     paths = set_up(tmp_path)
     data = paths.data_dir("coach")

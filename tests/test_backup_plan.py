@@ -90,3 +90,16 @@ def test_resolve_path_normalises_dot_dot(tmp_path):
     repo = tmp_path / "apps/coach"
     assert resolve_path("../coach-data", repo=repo, data_dir=tmp_path / "d") == tmp_path / "apps/coach-data"
     assert resolve_path("$NPD_DATA_DIR/../x", repo=repo, data_dir=tmp_path / "d") == tmp_path / "x"
+
+
+def test_a_plain_path_that_is_a_declared_sqlite_file_is_left_to_the_safe_copy(tmp_path):
+    data = tmp_path / "data"
+    plan = plan_backup(
+        BackupConfig(paths=("$NPD_DATA_DIR/coach.db", "uploads"), sqlite=("$NPD_DATA_DIR/coach.db",)),
+        repo=tmp_path, data_dir=data,
+    )
+    db = data / "coach.db"
+    # A plain copy of a live database can be torn; the safe copy covers it.
+    assert plan.paths == (tmp_path / "uploads",)
+    assert plan.sqlite == (db,)
+    assert plan.excluded == (db, Path(f"{db}-wal"), Path(f"{db}-shm"))

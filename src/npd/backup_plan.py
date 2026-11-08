@@ -31,7 +31,8 @@ class BackupPlan:
     paths: tuple[Path, ...]
     sqlite: tuple[Path, ...]
     # Each sqlite file and its -wal/-shm siblings that lie inside a declared
-    # folder: the plain copy must skip them.
+    # folder, or were declared as a plain path themselves: the plain copy
+    # must skip them.
     excluded: tuple[Path, ...]
 
 
@@ -40,15 +41,19 @@ def _siblings(db: Path) -> tuple[Path, Path, Path]:
 
 
 def plan_backup(config: BackupConfig, *, repo: Path, data_dir: Path) -> BackupPlan:
-    paths = tuple(
+    declared = tuple(
         resolve_path(r, repo=repo, data_dir=data_dir, source="backup.paths") for r in config.paths
     )
     sqlite = tuple(
         resolve_path(r, repo=repo, data_dir=data_dir, source="backup.sqlite") for r in config.sqlite
     )
+    # A plain path that IS a declared database is covered by its safe copy: a
+    # plain copy of a live database can be torn, and on restore it would land
+    # at the same path as the safe copy.
+    paths = tuple(p for p in declared if p not in sqlite)
     excluded: list[Path] = []
     for db in sqlite:
-        if any(folder in db.parents for folder in paths):
+        if db in declared or any(folder in db.parents for folder in paths):
             excluded.extend(_siblings(db))
     return BackupPlan(paths=paths, sqlite=sqlite, excluded=tuple(excluded))
 
