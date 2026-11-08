@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from npd import commands
+import npd.backup as backup_module
 from npd.backup import run_backup, write_status
 from npd.backup_plan import describe, plan_backup
 from npd.config import RESERVED_APP_NAMES, ConfigError, parse_config
@@ -255,6 +256,9 @@ def _dispatch(args: argparse.Namespace, paths: Paths) -> int:
 
 def _backup(args: argparse.Namespace, *, paths: Paths, runner: RealRunner) -> int:
     # Takes no deploy lock: a long first upload must not hold up deploys.
+    if args.target == "setup":
+        with exclusive(paths.lock_file):
+            return backup_module.setup(paths=paths, prompt=_prompt)
     if args.target in RESERVED_APP_NAMES:
         print(f"npd backup {args.target} is not implemented yet", file=sys.stderr)
         return 2

@@ -6,6 +6,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import secrets as stdlib_secrets
 import shutil
 import sqlite3
 import sys
@@ -21,7 +22,7 @@ from npd.backup_plan import BackupPlan, check_access, plan_backup
 from npd.config import AppConfig
 from npd.paths import Paths
 from npd.runner import Runner
-from npd.secrets import read_env_file
+from npd.secrets import read_env_file, write_env_file
 
 MANIFEST_NAME = "npd-backup-manifest.json"
 
@@ -282,4 +283,97 @@ def run_backup(
         print(f"error: {exc}", file=sys.stderr, flush=True)
         return 1
     print(f"{app} backed up", flush=True)
+    return 0
+
+
+def _mask(value: str) -> str:
+    return "****" + value[-4:] if len(value) > 4 else "****"
+
+
+def setup(
+    *,
+    paths: Paths,
+    prompt: Callable[[str, str], str],
+    which: Callable[[str], str | None] = shutil.which,
+) -> int:
+    """Fill in the backup env file. It is a plain KEY=VALUE file the owner may
+    just as well edit or copy between servers by hand; this is a helper."""
+    if which("restic") is None:
+        print(
+            "error: restic is not installed; run `sudo apt install restic` and try again",
+            file=sys.stderr,
+            flush=True,
+        )
+        return 1
+    current = read_env_file(paths.backup_env)
+    values = dict(current)
+
+    def ask(key: str, label: str, *, secret: bool, extra: str = "") -> str:
+        old = current.get(key)
+        shown = f" [current: {_mask(old) if secret else old}, empty keeps it]" if old else ""
+        return prompt(key, f"{label}{shown}{extra}").strip()
+
+    def keep_or_set(key: str, answer: str) -> None:
+        if answer:
+            values[key] = answer
+        elif key not in values:
+            raise ValueError(f"{key} is required; backups cannot run without it")
+
+    keep_or_set(
+        "NPD_BACKUP_REPOSITORY",
+        ask(
+            "NPD_BACKUP_REPOSITORY",
+            "restic repository prefix, each app gets its own folder under it, "
+            "e.g. s3:https://s3.eu-central-003.backblazeb2.com/bucket",
+            secret=False,
+        ),
+    )
+    keep_or_set("AWS_ACCESS_KEY_ID", ask("AWS_ACCESS_KEY_ID", "storage access key id", secret=True))
+    keep_or_set(
+        "AWS_SECRET_ACCESS_KEY",
+        ask("AWS_SECRET_ACCESS_KEY", "storage secret access key", secret=True),
+    )
+
+    generate = (
+        "type `generate` to make one"
+        if "RESTIC_PASSWORD" not in current
+        else "`generate` would replace it, and backups made with the old one would be unreadable"
+    )
+    password = ask(
+        "RESTIC_PASSWORD", "password that encrypts the backups", secret=True, extra=f"; {generate}"
+    )
+    if password == "generate":
+        password = stdlib_secrets.token_urlsafe(32)
+        print(
+            f"generated backup password: {password}\n"
+            "Save it in your password manager now. Without it the backups cannot be read.",
+            flush=True,
+        )
+    keep_or_set("RESTIC_PASSWORD", password)
+
+    while True:
+        url = ask(
+            "NPD_BACKUP_SUCCESS_URL",
+            "optional URL to ping after each successful backup; {app} is replaced by "
+            "the app name; `-` clears it",
+            secret=False,
+        )
+        if not url:
+            break
+        if url == "-":
+            values.pop("NPD_BACKUP_SUCCESS_URL", None)
+            break
+        if "{app}" not in url:
+            print(
+                "error: the success URL must contain {app}, so each app pings its own "
+                "check; a shared URL would hide an app that stopped backing up",
+                file=sys.stderr,
+                flush=True,
+            )
+            continue
+        values["NPD_BACKUP_SUCCESS_URL"] = url
+        break
+
+    write_env_file(paths.backup_env, values)
+    print(f"wrote {paths.backup_env}", flush=True)
     return 0

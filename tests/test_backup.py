@@ -352,9 +352,8 @@ def test_cli_backup_rejects_an_unsafe_app_name(tmp_path, capsys):
     assert "single path segment" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("sub", ["setup", "list"])
-def test_cli_backup_setup_and_list_are_not_implemented_yet(tmp_path, capsys, sub):
-    assert cli.main(["--root", str(tmp_path), "backup", sub]) == 2
+def test_cli_backup_list_is_not_implemented_yet(tmp_path, capsys):
+    assert cli.main(["--root", str(tmp_path), "backup", "list"]) == 2
     assert "not implemented yet" in capsys.readouterr().err
 
 
@@ -446,3 +445,100 @@ def test_describe_status_is_short(tmp_path):
     assert describe_status(read_status("coach", paths), NOW) == "9h ago"
     write_status("coach", paths, ok=False, when=NOW - timedelta(days=2), error="x")
     assert describe_status(read_status("coach", paths), NOW) == "FAILED 2d ago"
+
+
+# --- npd backup setup -------------------------------------------------------
+
+from npd import backup as backup_module  # noqa: E402
+from npd.secrets import read_env_file  # noqa: E402
+
+
+def answering(answers: dict, asked: dict | None = None):
+    def prompt(name, description):
+        if asked is not None:
+            asked[name] = description
+        return answers.get(name, "")
+
+    return prompt
+
+
+FULL_ANSWERS = {
+    "NPD_BACKUP_REPOSITORY": "s3:https://s3.example.com/bucket",
+    "AWS_ACCESS_KEY_ID": "AKIAEXAMPLEKEY",
+    "AWS_SECRET_ACCESS_KEY": "supersecretvalue",
+    "RESTIC_PASSWORD": "correct horse battery",
+    "NPD_BACKUP_SUCCESS_URL": "https://ping.example.com/{app}",
+}
+HAS_RESTIC = lambda name: "/usr/bin/restic"  # noqa: E731
+
+
+def test_setup_writes_backup_env_owner_only(tmp_path):
+    paths = Paths.under(tmp_path)
+    assert backup_module.setup(paths=paths, prompt=answering(FULL_ANSWERS), which=HAS_RESTIC) == 0
+    assert paths.backup_env.stat().st_mode & 0o777 == 0o600
+    assert read_env_file(paths.backup_env) == FULL_ANSWERS
+
+
+def test_setup_keeps_existing_values_on_empty_answers_and_shows_them_masked(tmp_path):
+    paths = Paths.under(tmp_path)
+    write_env_file(paths.backup_env, FULL_ANSWERS)
+    asked: dict = {}
+    assert backup_module.setup(paths=paths, prompt=answering({}, asked), which=HAS_RESTIC) == 0
+    assert read_env_file(paths.backup_env) == FULL_ANSWERS
+    assert "s3:https://s3.example.com/bucket" in asked["NPD_BACKUP_REPOSITORY"]
+    for key in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "RESTIC_PASSWORD"):
+        assert f"****{FULL_ANSWERS[key][-4:]}" in asked[key]
+        assert FULL_ANSWERS[key] not in asked[key]
+
+
+def test_setup_generates_a_password_when_asked(tmp_path, capsys):
+    paths = Paths.under(tmp_path)
+    answers = {**FULL_ANSWERS, "RESTIC_PASSWORD": "generate"}
+    assert backup_module.setup(paths=paths, prompt=answering(answers), which=HAS_RESTIC) == 0
+    password = read_env_file(paths.backup_env)["RESTIC_PASSWORD"]
+    assert len(password) >= 32 and password != "generate"
+    out = capsys.readouterr().out
+    assert password in out and "password manager" in out
+
+
+def test_setup_rejects_a_success_url_without_app_placeholder(tmp_path, capsys):
+    paths = Paths.under(tmp_path)
+    replies = iter(["https://ping.example.com/fixed", "https://ping.example.com/{app}"])
+
+    def prompt(name, description):
+        if name == "NPD_BACKUP_SUCCESS_URL":
+            return next(replies)
+        return FULL_ANSWERS[name]
+
+    assert backup_module.setup(paths=paths, prompt=prompt, which=HAS_RESTIC) == 0
+    assert "{app}" in capsys.readouterr().err
+    assert read_env_file(paths.backup_env)["NPD_BACKUP_SUCCESS_URL"] == "https://ping.example.com/{app}"
+
+
+def test_setup_allows_no_success_url(tmp_path):
+    paths = Paths.under(tmp_path)
+    answers = {**FULL_ANSWERS, "NPD_BACKUP_SUCCESS_URL": ""}
+    assert backup_module.setup(paths=paths, prompt=answering(answers), which=HAS_RESTIC) == 0
+    assert "NPD_BACKUP_SUCCESS_URL" not in read_env_file(paths.backup_env)
+
+
+def test_setup_says_how_to_install_restic_when_missing(tmp_path, capsys):
+    paths = Paths.under(tmp_path)
+    assert backup_module.setup(paths=paths, prompt=answering(FULL_ANSWERS), which=lambda n: None) == 1
+    assert "apt install restic" in capsys.readouterr().err
+    assert not paths.backup_env.exists()
+
+
+def test_cli_backup_setup_takes_the_npd_lock(tmp_path, monkeypatch):
+    held = []
+    from contextlib import contextmanager
+
+    @contextmanager
+    def fake_exclusive(path):
+        held.append(path)
+        yield
+
+    monkeypatch.setattr(cli, "exclusive", fake_exclusive)
+    monkeypatch.setattr(backup_module, "setup", lambda **kw: 0)
+    assert cli.main(["--root", str(tmp_path), "backup", "setup"]) == 0
+    assert held == [Paths.under(tmp_path).lock_file]
