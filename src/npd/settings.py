@@ -40,6 +40,13 @@ ETC_ENV_DIR = Path(os.environ.get("NPD_ETC_ENV_DIR", "/etc/npd/env"))
 ETC_SYSTEMD_DIR = Path(os.environ.get("NPD_ETC_SYSTEMD_DIR", "/etc/npd/systemd"))
 NGINX_SNIPPET_DIR = Path(os.environ.get("NPD_NGINX_SNIPPET_DIR", "/etc/nginx/npd.d"))
 STATIC_DIR = Path(os.environ.get("NPD_STATIC_DIR", "/var/www/npd"))
+# The command the nightly backup service runs (`<NPD_COMMAND> backup <app>`).
+NPD_COMMAND = os.environ.get("NPD_COMMAND") or str(Path.home() / ".local/bin/npd")
+# Backup units get their own folder: app discovery and port allocation glob
+# ETC_SYSTEMD_DIR/*.service and must never see them.
+ETC_BACKUP_UNIT_DIR = Path(
+    os.environ.get("NPD_ETC_BACKUP_UNIT_DIR") or ETC_SYSTEMD_DIR / "backup"
+)
 # Where each app's data folder lives (<DATA_ROOT>/<app>), handed to the app as
 # NPD_DATA_DIR. Outside the clone so a re-clone never takes data with it.
 DATA_ROOT = Path(os.environ.get("NPD_DATA_ROOT") or Path.home() / "app-data")

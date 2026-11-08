@@ -533,3 +533,27 @@ def test_plan_app_changes_plans_nothing_when_desired_set_is_unchanged(tmp_path):
     paths = Paths.under(tmp_path)
     apply_changes(plan_changes(desired(paths)), runner=RecordingRunner())
     assert plan_app_changes("x", desired(paths), paths) == []
+
+
+def test_writing_a_backup_unit_triggers_daemon_reload(tmp_path):
+    from npd.paths import BACKUP_SERVICE, BACKUP_TIMER
+
+    paths = Paths.under(tmp_path)
+    for kind in (BACKUP_SERVICE, BACKUP_TIMER):
+        runner = RecordingRunner()
+        art = Artifact(kind, kind.file(paths, "x"), UNIT)
+        actions = apply_changes(plan_changes([art]), runner=runner)
+        assert actions == {"daemon-reload"}
+        assert runner.ran("daemon-reload")
+        assert not runner.ran("nginx")
+
+
+def test_owned_artifacts_finds_prefixed_backup_files(tmp_path):
+    from npd.paths import BACKUP_SERVICE, BACKUP_TIMER
+
+    paths = Paths.under(tmp_path)
+    for kind in (BACKUP_SERVICE, BACKUP_TIMER):
+        f = kind.file(paths, "x")
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(UNIT)
+    assert {o.kind for o in owned_artifacts("x", paths)} == {BACKUP_SERVICE, BACKUP_TIMER}

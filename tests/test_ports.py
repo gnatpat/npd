@@ -140,3 +140,21 @@ def test_skips_unreadable_units_and_still_reads_good_ones(tmp_path, capsys):
     assert "Warning" in captured.err
     assert "bad" in captured.err
     assert captured.out == ""
+
+
+def test_backup_units_are_not_mistaken_for_apps(tmp_path):
+    from npd.commands import installed_apps
+    from npd.config import parse_config
+    from npd.render import render
+
+    paths = Paths.under(tmp_path)
+    write_unit(paths, "pokemon", 8201)
+    config = parse_config(
+        '[service]\nstart = "run"\n[backup]\npaths = ["$NPD_DATA_DIR"]\n', repo_name="other"
+    )
+    for artifact in render(config, 8202, paths):
+        artifact.path.parent.mkdir(parents=True, exist_ok=True)
+        artifact.path.write_text(artifact.contents)
+    assert list(paths.backup_units.glob("npd-backup-other.*"))
+    assert installed_apps(paths) == ["other", "pokemon"]  # the real units only
+    assert ports_in_use(paths) == {"pokemon": 8201, "other": 8202}

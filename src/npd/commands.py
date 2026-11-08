@@ -16,7 +16,7 @@ from npd.build import run_step
 from npd.config import RESERVED_ENV_KEYS, AppConfig, ConfigError, parse_config
 from npd.gitrepo import clone, head_commit, pull_ff_only, remote_url, repo_url
 from npd.health import wait_healthy
-from npd.paths import ARTIFACT_KINDS, Paths
+from npd.paths import ARTIFACT_KINDS, BACKUP_SERVICE, BACKUP_TIMER, Paths
 from npd.ports import allocate_port, ports_in_use
 from npd.reconcile import (
     Change,
@@ -47,6 +47,27 @@ def installed_apps(paths: Paths) -> list[str]:
     if paths.nginx.is_dir():
         names |= {p.stem for p in paths.nginx.glob("*.conf")}
     return sorted(names)
+
+
+def _backup_timer_name(name: str) -> str:
+    return f"{BACKUP_TIMER.prefix}{name}{BACKUP_TIMER.suffix}"
+
+
+def _disable_backup_timer(name: str, *, paths: Paths, runner: Runner) -> None:
+    """Stop the nightly timer, if this app has one on disk. Must run BEFORE
+    its files are removed: `disable` needs the unit file to find the symlink
+    it created, and removing the file first would leave a dangling link."""
+    if BACKUP_TIMER.file(paths, name).exists():
+        runner.run(
+            ["sudo", SYSTEMCTL, "disable", "--now", _backup_timer_name(name)],
+            check=False,
+        )
+
+
+def _enable_backup_timer(name: str, *, paths: Paths, runner: Runner) -> None:
+    for kind in (BACKUP_SERVICE, BACKUP_TIMER):
+        runner.run(["sudo", SYSTEMCTL, "link", str(kind.file(paths, name))], check=False)
+    runner.run(["sudo", SYSTEMCTL, "enable", "--now", _backup_timer_name(name)])
 
 
 def _check_route_free(config: AppConfig, *, paths: Paths) -> None:
@@ -240,8 +261,12 @@ def _deploy(
     # instead of left on disk holding a port forever.
     changes = plan_app_changes(config.name, render(config, port, paths, commit), paths)
     _report_changes(config.name, changes)
+    if config.backup is None:
+        _disable_backup_timer(config.name, paths=paths, runner=runner)
     actions = apply_changes(changes, runner=runner)
     _report_actions(config.name, actions)
+    if config.backup is not None:
+        _enable_backup_timer(config.name, paths=paths, runner=runner)
 
     if config.is_static:
         print(f"{config.name}: published")
@@ -665,6 +690,8 @@ def remove(
             file=sys.stderr,
         )
         return 1
+
+    _disable_backup_timer(name, paths=paths, runner=runner)
 
     if unit.exists():
         runner.run(["sudo", SYSTEMCTL, "stop", name], check=False)

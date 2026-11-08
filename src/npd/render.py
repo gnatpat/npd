@@ -1,9 +1,18 @@
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
 from npd import settings
 from npd.config import AppConfig, NginxConfig
-from npd.paths import ArtifactKind, MANAGED_HEADER, NGINX_SNIPPET, Paths, SYSTEMD_UNIT
+from npd.paths import (
+    BACKUP_SERVICE,
+    BACKUP_TIMER,
+    MANAGED_HEADER,
+    NGINX_SNIPPET,
+    SYSTEMD_UNIT,
+    ArtifactKind,
+    Paths,
+)
 
 
 @dataclass(frozen=True)
@@ -178,6 +187,49 @@ def render_systemd_unit(
     )
 
 
+def backup_time(name: str) -> str:
+    """When this app's nightly backup runs, "HH:MM", somewhere in 01:00-05:59.
+    Derived from the name so it is stable across deploys and spreads apps over
+    the night instead of starting every backup at once."""
+    minutes = zlib.crc32(name.encode()) % 300
+    return f"{1 + minutes // 60:02d}:{minutes % 60:02d}"
+
+
+def render_backup_service(config: AppConfig, paths: Paths) -> str:
+    """The oneshot service the nightly timer starts. Pure."""
+    return (
+        f"{MANAGED_HEADER}\n"
+        "[Unit]\n"
+        f"Description={config.name} nightly backup (managed by npd)\n"
+        "\n"
+        "[Service]\n"
+        "Type=oneshot\n"
+        f"User={settings.SERVICE_USER}\n"
+        f'Environment="PATH={settings.UNIT_PATH}"\n'
+        f"ExecStart={settings.NPD_COMMAND} backup {config.name}\n"
+        "Nice=19\n"
+        "IOSchedulingClass=idle\n"
+    )
+
+
+def render_backup_timer(config: AppConfig) -> str:
+    """The timer that starts the app's backup service every night. Pure.
+    Persistent=true runs a missed night when the box comes back up."""
+    return (
+        f"{MANAGED_HEADER}\n"
+        "[Unit]\n"
+        f"Description={config.name} nightly backup timer (managed by npd)\n"
+        "\n"
+        "[Timer]\n"
+        f"OnCalendar=*-*-* {backup_time(config.name)}:00\n"
+        "Persistent=true\n"
+        f"Unit={BACKUP_SERVICE.prefix}{config.name}{BACKUP_SERVICE.suffix}\n"
+        "\n"
+        "[Install]\n"
+        "WantedBy=timers.target\n"
+    )
+
+
 def render(
     config: AppConfig, port: int | None, paths: Paths, commit: str | None = None
 ) -> tuple[Artifact, ...]:
@@ -205,6 +257,21 @@ def render(
                 NGINX_SNIPPET,
                 paths.nginx_snippet_file(config.name),
                 render_nginx_snippet(config, port, paths),
+            )
+        )
+    if config.backup is not None:
+        artifacts.append(
+            Artifact(
+                BACKUP_SERVICE,
+                BACKUP_SERVICE.file(paths, config.name),
+                render_backup_service(config, paths),
+            )
+        )
+        artifacts.append(
+            Artifact(
+                BACKUP_TIMER,
+                BACKUP_TIMER.file(paths, config.name),
+                render_backup_timer(config),
             )
         )
     return tuple(artifacts)

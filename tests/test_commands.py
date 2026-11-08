@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from npd.backup import write_status
-from npd.commands import install, set_secret, status_of, update
+from npd.commands import SYSTEMCTL as SYSTEMCTL_BIN, install, set_secret, status_of, update
 from npd.paths import MANAGED_HEADER, Paths
 from npd.runner import RecordingRunner
 from npd.secrets import read_env_file
@@ -973,3 +973,79 @@ def test_list_shows_backup_age_or_dash(tmp_path):
 
     (paths.clone_dir("pokemon") / "npd.toml").write_text('[app]\nname = "pokemon"\n')  # broken
     assert status().backup == "-"
+
+
+def _backup_files(paths: Paths, name: str = "pokemon"):
+    from npd.paths import BACKUP_SERVICE, BACKUP_TIMER
+
+    return BACKUP_SERVICE.file(paths, name), BACKUP_TIMER.file(paths, name)
+
+
+def test_deploy_links_and_enables_the_backup_timer(tmp_path):
+    paths = Paths.under(tmp_path)
+    make_repo(paths, "pokemon", BACKUP_TOML)
+    runner = RecordingRunner()
+    assert install("pokemon", paths=paths, runner=runner, prompt=answer()) == 0
+    service, timer = _backup_files(paths)
+    assert service.exists() and timer.exists()
+    cmds = [" ".join(c) for c in runner.calls]
+    assert f"sudo {SYSTEMCTL_BIN} link {service}" in cmds
+    assert f"sudo {SYSTEMCTL_BIN} link {timer}" in cmds
+    assert f"sudo {SYSTEMCTL_BIN} enable --now npd-backup-pokemon.timer" in cmds
+    assert cmds.index(f"sudo {SYSTEMCTL_BIN} daemon-reload") < cmds.index(
+        f"sudo {SYSTEMCTL_BIN} enable --now npd-backup-pokemon.timer"
+    )
+
+
+def test_an_app_without_backup_never_touches_a_backup_timer(tmp_path):
+    paths = Paths.under(tmp_path)
+    make_repo(paths, "pokemon", POKEMON_TOML)
+    runner = RecordingRunner()
+    install("pokemon", paths=paths, runner=runner, prompt=answer())
+    assert not runner.ran("npd-backup")
+
+
+def test_dropping_backup_disables_the_timer_and_removes_its_files(tmp_path):
+    paths = Paths.under(tmp_path)
+    repo = make_repo(paths, "pokemon", BACKUP_TOML)
+    install("pokemon", paths=paths, runner=RecordingRunner(), prompt=answer())
+    service, timer = _backup_files(paths)
+    assert timer.exists()
+
+    (repo / "npd.toml").write_text(POKEMON_TOML)
+    seen = []
+
+    class Watching(RecordingRunner):
+        def run(self, argv, **kw):
+            if "disable" in argv and "npd-backup-pokemon.timer" in argv:
+                seen.append((service.exists(), timer.exists()))
+            return super().run(argv, **kw)
+
+    runner = Watching()
+    assert update("pokemon", paths=paths, runner=runner, prompt=answer()) == 0
+    assert seen == [(True, True)]
+    assert runner.ran("disable --now npd-backup-pokemon.timer")
+    assert not service.exists() and not timer.exists()
+    assert paths.systemd_unit_file("pokemon").exists()
+
+
+def test_remove_disables_the_backup_timer(tmp_path):
+    from npd.commands import remove
+
+    paths = Paths.under(tmp_path)
+    make_repo(paths, "pokemon", BACKUP_TOML)
+    install("pokemon", paths=paths, runner=RecordingRunner(), prompt=answer())
+    service, timer = _backup_files(paths)
+    seen = []
+
+    class Watching(RecordingRunner):
+        def run(self, argv, **kw):
+            if "disable" in argv and "npd-backup-pokemon.timer" in argv:
+                seen.append(timer.exists())
+            return super().run(argv, **kw)
+
+    runner = Watching()
+    assert remove("pokemon", paths=paths, runner=runner, purge=False, confirm=lambda m: True) == 0
+    assert seen == [True]
+    assert runner.ran("disable --now npd-backup-pokemon.timer")
+    assert not service.exists() and not timer.exists()

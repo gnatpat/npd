@@ -53,17 +53,27 @@ class ArtifactKind:
     label: str  # "systemd unit" — for error messages
     suffix: str  # ".service"
     directory_attr: str  # "units" — the Paths field this kind lives under
+    prefix: str = ""  # "npd-backup-" — put before the app name in the filename
 
     def directory(self, paths: "Paths") -> Path:
         return getattr(paths, self.directory_attr)
 
     def file(self, paths: "Paths", app_name: str) -> Path:
-        return self.directory(paths) / f"{app_name}{self.suffix}"
+        return self.directory(paths) / f"{self.prefix}{app_name}{self.suffix}"
 
 
 SYSTEMD_UNIT = ArtifactKind("systemd unit", ".service", "units")
 NGINX_SNIPPET = ArtifactKind("nginx snippet", ".conf", "nginx")
-ARTIFACT_KINDS = (SYSTEMD_UNIT, NGINX_SNIPPET)
+# Backup units live in a subfolder AND carry a prefix: app discovery and port
+# discovery glob units/*.service, so an unprefixed or unseparated backup unit
+# would be mistaken for an app.
+BACKUP_SERVICE = ArtifactKind(
+    "backup service", ".service", "backup_units", prefix="npd-backup-"
+)
+BACKUP_TIMER = ArtifactKind(
+    "backup timer", ".timer", "backup_units", prefix="npd-backup-"
+)
+ARTIFACT_KINDS = (SYSTEMD_UNIT, NGINX_SNIPPET, BACKUP_SERVICE, BACKUP_TIMER)
 
 
 @dataclass(frozen=True)
@@ -74,6 +84,7 @@ class Paths:
     apps: Path
     env: Path
     units: Path
+    backup_units: Path
     nginx: Path
     static: Path
     data: Path
@@ -86,6 +97,7 @@ class Paths:
             apps=Path.home() / "apps",
             env=settings.ETC_ENV_DIR,
             units=settings.ETC_SYSTEMD_DIR,
+            backup_units=settings.ETC_BACKUP_UNIT_DIR,
             nginx=settings.NGINX_SNIPPET_DIR,
             static=settings.STATIC_DIR,
             data=settings.DATA_ROOT,
@@ -99,6 +111,7 @@ class Paths:
             apps=root / "apps",
             env=root / "etc/npd/env",
             units=root / "etc/npd/systemd",
+            backup_units=root / "etc/npd/systemd/backup",
             nginx=root / "etc/nginx/npd.d",
             static=root / "var/www/npd",
             data=root / "app-data",

@@ -9,6 +9,8 @@ from typing import Iterable
 from npd import settings
 from npd.paths import (
     ARTIFACT_KINDS,
+    BACKUP_SERVICE,
+    BACKUP_TIMER,
     MANAGED_HEADER,
     NGINX_SNIPPET,
     SYSTEMD_UNIT,
@@ -206,7 +208,8 @@ def apply_changes(
     # a pytest tmp_path derived from a test name), so the kind that produced
     # the change — carried on Change since plan_changes — is the only
     # reliable signal.
-    touched_units = any(c.kind is SYSTEMD_UNIT for c in changes)
+    unit_kinds = (SYSTEMD_UNIT, BACKUP_SERVICE, BACKUP_TIMER)
+    touched_units = any(c.kind in unit_kinds for c in changes)
     touched_nginx = any(c.kind is NGINX_SNIPPET for c in changes)
 
     _write_changes(changes)
