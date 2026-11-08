@@ -290,7 +290,9 @@ sqlite = ["$NPD_DATA_DIR/coach.db"]
   because backup, restore and the timer all run as that user. `sudo` is still
   only ever used for `systemctl` and `nginx`.
 - Use `sqlite` for a live database. Copying a SQLite file while it is being
-  written can catch it half done; SQLite's own online backup cannot.
+  written can catch it half done; SQLite's own online backup cannot. A
+  database listed in both `paths` and `sqlite` is backed up only by the safe
+  copy.
 - `npd backup <app> --dry-run` lists every file it would back up and how
   (`safe SQLite copy`, `plain copy`, or `skipped` for the `-wal`/`-shm` files
   that the safe copy already includes). Run it when the overlap above is
@@ -337,9 +339,15 @@ comes and goes, and `npd remove` removes them.
 The timer runs once a night at a time between 01:00 and 05:59 worked out from
 the app's name, so apps do not all start together and the time never changes
 between deploys. `Persistent=true` runs a night missed while the box was down at
-the next boot. The service runs at the lowest CPU and IO priority, and
-retention is 7 daily, 4 weekly and 12 monthly snapshots, pruned after every
-backup. There is no per-app schedule setting.
+the next boot. The service runs at the lowest CPU and IO priority, waits for
+the network, and is stopped after six hours. It carries the deploy's
+`NPD_DATA_ROOT`, `NPD_BACKUP_STATE_DIR` and `NPD_BACKUP_ENV_FILE`, so a
+backup by the timer looks in the same places the deploy did. Retention is 7
+daily, 4 weekly and 12 monthly snapshots, pruned after every backup. There is
+no per-app schedule setting.
+
+A deploy enables the timer last, once the app is up. If systemd will not
+enable it, the deploy still succeeds and prints a backup warning instead.
 
 The service runs `npd backup <app>` by the path in `NPD_COMMAND`, which
 defaults to `~/.local/bin/npd` of the user running `npd` (where
@@ -402,11 +410,29 @@ SQLite would otherwise replay them onto the older restored database and
 corrupt it. It is a dated folder under the data root, not next to the data,
 since a path like `/blog` has a parent you cannot write to.
 
-To **undo a restore**, stop the app, move the restored files out of the way
-(or just delete them yourself), and move what is under
-`<app>.before-restore-<date>/` back to the paths it mirrors. Then start the
-app. `npd` refuses to overwrite anything while restoring, so if it stops
-partway it says where things stand and leaves the app stopped.
+To **undo a restore**:
+
+1. Stop the app (`sudo systemctl stop <app>`; a static app has nothing to
+   stop).
+2. Move the restored files out of the way (or delete them yourself). Leave a
+   declared folder itself in place, empty: its parent may not be yours to
+   write.
+3. Move the *children* of each folder under `<app>.before-restore-<date>/`
+   back into the matching emptied folder, not the folder itself, and any
+   single declared file back to its path. Skip `snapshot-plain-copies/` if
+   it is there: it holds plain copies of a database that an older snapshot
+   also carried, not anything that was live.
+4. Start the app again (`sudo systemctl start <app>`, service apps only).
+
+Undoing a restore loses anything the app wrote since the restore, unless you
+keep the restored files from step 2 and pick it out of them. `npd` refuses to
+overwrite anything while restoring, so if it stops partway it says where
+things stand and leaves the app stopped.
+
+A restore refuses while a backup of the same app is running (try again when
+it finishes), and refuses a snapshot that records the data root itself, or a
+folder holding it, since putting that back in place would move every app's
+data aside; use `--to` for such a snapshot.
 
 Files go back to the paths **recorded in the snapshot**. If the app's
 `[backup]` now declares different ones (its data moved into the data folder,
