@@ -57,6 +57,11 @@ result and stops. No writes, no subprocesses. Run it before trusting anything.
 set of installed apps is the set of generated files. Derived state cannot go
 stale, and there is no registry that can disagree with reality.
 
+The one exception is small and recoverable: `npd backup` leaves a status file
+per app (when it last ran, whether it worked) so `npd list` can show backup
+health without a network call. Lose it and nothing is lost; the next backup
+writes it again.
+
 ## Installing
 
 Requires Python 3.11+ (for `tomllib`). No runtime dependencies.
@@ -127,6 +132,14 @@ path = "/pokemon/"
 strip_prefix = true         # see below — this one matters
 client_max_body_size = "10m"
 
+[backup]                    # omit if there is nothing to back up; see "Backups"
+paths = ["$NPD_DATA_DIR"]              # files or folders, copied as they are
+sqlite = ["$NPD_DATA_DIR/pokemon.db"]  # SQLite databases, copied with SQLite's
+                                       # online backup. It may sit inside a
+                                       # folder in `paths`: the safe copy wins
+                                       # and its -wal/-shm files are skipped
+                                       # from the plain copy.
+
 [dev]                       # optional; overrides [service] for `npd dev`
 start = "uv run uvicorn main:app --reload --port $PORT"
 
@@ -148,7 +161,9 @@ typo fails loudly instead of being ignored.
 
 `$PORT` is always present in the environment. `npd` assigns one from 8200–8299
 unless you pin it, reads it back out of the generated unit, and never hands
-the same port to two apps.
+the same port to two apps. `NPD_DATA_DIR` is always present too (see
+[Data folders](#data-folders)); like `PORT` and `PATH`, it cannot be set in
+`[env]` or `[secrets]`.
 
 ### `strip_prefix`
 
@@ -224,6 +239,199 @@ a rebuild never serves a half-copied tree. The build it replaced stays on disk
 (older ones are deleted), and `npd list` shows a static app as `published` with
 the commit actually being served.
 
+## Data folders
+
+Every service gets one folder for its data, and is told where it is in
+`NPD_DATA_DIR`. Write your database, uploads and anything else you cannot
+regenerate there, not into the clone: the clone is code, and `npd` is free to
+re-clone it.
+
+- On the server it is `~/app-data/<app>`, created (mode 0700) by `npd install`
+  and `npd update` if it is missing. Move the root with `NPD_DATA_ROOT`.
+- `npd` never deletes it, except under `npd remove --purge`, which lists it
+  and asks first.
+- `npd dev` points `NPD_DATA_DIR` at `.npd-data/` in your checkout, so a local
+  run never touches real data. **Add `.npd-data/` to the app's `.gitignore`**;
+  `npd` creates the folder but does not edit your repository.
+- With `sandbox = true` the data folder is bound into the sandbox and stays
+  writable, like the clone.
+
+`npd` does not require an app to use it; an app that keeps data elsewhere
+still works, and can say where in `[backup]`.
+
+**Shipping this restarts every app once.** `NPD_DATA_DIR` is a new line in
+every generated unit, so each app's unit changes and each app restarts at its
+next `npd update`. Apps that do not read the variable are unaffected beyond
+the restart.
+
+## Backups
+
+An app with a `[backup]` table gets a nightly backup, sent off the box and
+encrypted, with `restic` doing the encrypting, deduplicating and pruning.
+`npd` makes consistent copies of what you declared and drives `restic`; it
+does not reimplement any of it. Nothing is guessed from file names: what is
+not in `[backup]` is not backed up. That is deliberate. Clones, builds and
+virtualenvs can all be regenerated, and a backup that quietly includes them is
+a bigger, slower backup that nobody checked.
+
+```toml
+[backup]
+paths = ["$NPD_DATA_DIR"]
+sqlite = ["$NPD_DATA_DIR/coach.db"]
+```
+
+- `$NPD_DATA_DIR` is the only variable expanded. A relative path is relative
+  to the clone (so an app can declare `server/app.db` before its data moves);
+  an absolute path is fine.
+- At least one of the two lists must be non-empty. Paths are not checked when
+  `npd.toml` is parsed, but `npd backup` fails naming any that is missing, and
+  makes no snapshot.
+- Every declared path must be readable and writable by the service user,
+  because backup, restore and the timer all run as that user. `sudo` is still
+  only ever used for `systemctl` and `nginx`.
+- Use `sqlite` for a live database. Copying a SQLite file while it is being
+  written can catch it half done; SQLite's own online backup cannot.
+- `npd backup <app> --dry-run` lists every file it would back up and how
+  (`safe SQLite copy`, `plain copy`, or `skipped` for the `-wal`/`-shm` files
+  that the safe copy already includes). Run it when the overlap above is
+  unclear.
+
+An app named `setup` or `list` is rejected, since `npd backup setup` and
+`npd backup list` are commands.
+
+### Setting up
+
+Install `restic` (`sudo apt install restic`), then, once per server:
+
+```console
+$ npd backup setup
+```
+
+It asks for the repository prefix (e.g.
+`s3:https://<account>.r2.cloudflarestorage.com/natpat-backups`), the storage
+access key id and secret, the encryption password, and optionally a success
+URL. Type `generate` at the password prompt to have one made; it is shown once,
+and **you must keep it in a password manager**. Without it the backups cannot
+be read, by anyone, including you. Running setup again shows what is set (the
+secrets masked) and an empty answer keeps each value.
+
+All of that goes in `/etc/npd/backup.env`, a plain `KEY=VALUE` file at mode
+0600. `npd backup setup` is only a helper for writing it; you can edit it, or
+copy it from another server. The keys are `NPD_BACKUP_REPOSITORY`,
+`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `RESTIC_PASSWORD` and optionally
+`NPD_BACKUP_SUCCESS_URL`. Any `RESTIC_*` or `AWS_*` variables in your own
+shell are ignored, so a stray one cannot point a backup somewhere else.
+
+Each app gets its own repository, `<repository prefix>/<app>`, all under the
+one password. Pruning, restoring or a stuck lock on one app never touches
+another, and two apps can back up at once.
+
+### The schedule
+
+For each app with `[backup]`, `npd` generates a oneshot service and a timer
+(in `/etc/npd/systemd/backup/`, named `npd-backup-<app>`, so they stay out of
+the way of app discovery). They are managed like everything else: `npd diff`
+shows them, `npd update` creates, changes or removes them as `[backup]`
+comes and goes, and `npd remove` removes them.
+
+The timer runs once a night at a time between 01:00 and 05:59 worked out from
+the app's name, so apps do not all start together and the time never changes
+between deploys. `Persistent=true` runs a night missed while the box was down at
+the next boot. The service runs at the lowest CPU and IO priority, and
+retention is 7 daily, 4 weekly and 12 monthly snapshots, pruned after every
+backup. There is no per-app schedule setting.
+
+The service runs `npd backup <app>` by the path in `NPD_COMMAND`, which
+defaults to `~/.local/bin/npd` of the user running `npd` (where
+`uv tool install` puts it). If the service user is a different user
+(`NPD_USER`), or `npd` is installed somewhere else, set `NPD_COMMAND` to the
+real path, or the timer will start a command that does not exist.
+
+### Taking a backup by hand
+
+`npd backup <app>` does what the timer does, and can run any time, for
+example before a risky migration. It takes no deploy lock, so a long first
+upload does not hold up deploys. Two backups of the same app cannot run at
+once; the second says so and exits.
+
+### Knowing when backups stop working
+
+- **`npd list`** has a backup column: how long ago the last run was, `never`,
+  or `FAILED` and how long ago. `-` means the app has no `[backup]`.
+- **Deploys warn, never fail.** `npd update` and `npd install` print a warning
+  if the app's last backup failed, never ran, or last succeeded more than 48
+  hours ago (change that with `NPD_BACKUP_WARN_AFTER_HOURS`). From the deploy
+  hook it is a GitHub Actions `::warning::` annotation, visible on the run.
+  An expired storage key must not stop an urgent fix.
+- **An optional success URL**, set in `npd backup setup`, with `{app}` where
+  the app's name goes, e.g. `https://hc-ping.com/<key>/{app}?create=1`. `npd`
+  requests it after each successful backup. Setup rejects a URL without
+  `{app}`: one shared URL would hide a single app that stopped while the rest
+  kept succeeding. A service such as healthchecks.io emails you when requests
+  stop arriving, which is the only thing here that catches a dead server. How
+  late a backup may be before it emails (a few days is sensible, not one missed
+  night) is set on that service, not in `npd`. If the URL cannot be reached,
+  `npd` warns but the backup still counts as done.
+
+The warnings come from a small status file per app,
+`~/.local/state/npd/backup/<app>.json`, kept outside the data folder so it is
+never itself backed up or restored over.
+
+### Restoring
+
+```console
+$ npd backup list pokemon                  # snapshots, newest first
+$ npd restore pokemon                      # the latest
+$ npd restore pokemon 3f9a1c0e             # a named one
+$ npd restore pokemon --to /tmp/old-pokemon
+```
+
+`npd restore <app>` fetches the snapshot, shows each declared path as it is
+now against what the snapshot would put there, and asks you to type `yes`. It
+needs a terminal (over SSH, use `ssh -t`), so it cannot run from the deploy
+hook. Then it stops the app, puts the snapshot's files back, starts the app and
+runs the health check, as a deploy does. It takes the deploy lock.
+
+**Restore never deletes.** Everything currently at the declared paths is
+moved, not removed, into `<data root>/<app>.before-restore-<date>/`
+(e.g. `~/app-data/coach.before-restore-2026-11-08T0930/`), under its original
+absolute path, and `npd` prints where. A folder's whole contents move,
+including files the snapshot does not have, so each path ends up exactly as
+the snapshot had it. A database's `-wal` and `-shm` files move too, because
+SQLite would otherwise replay them onto the older restored database and
+corrupt it. It is a dated folder under the data root, not next to the data,
+since a path like `/blog` has a parent you cannot write to.
+
+To **undo a restore**, stop the app, move the restored files out of the way
+(or just delete them yourself), and move what is under
+`<app>.before-restore-<date>/` back to the paths it mirrors. Then start the
+app. `npd` refuses to overwrite anything while restoring, so if it stops
+partway it says where things stand and leaves the app stopped.
+
+Files go back to the paths **recorded in the snapshot**. If the app's
+`[backup]` now declares different ones (its data moved into the data folder,
+say), restore lists both and asks before going ahead. Answering no changes
+nothing.
+
+`--to <folder>` restores into a separate folder, laid out under its original
+paths, without stopping or touching the app. Use it for looking at old data,
+fishing one thing out, or moving data by hand after the paths changed. It
+refuses to overwrite anything already there.
+
+### On a new server
+
+```console
+$ npd backup setup        # or copy /etc/npd/backup.env from the old server
+$ npd install coach       # prints a hint if backups exist for it
+$ npd restore coach
+```
+
+`npd install` only hints; it never restores by itself. The hint appears when
+the app has `[backup]`, backups are set up, the repository has snapshots and
+none of the app's declared paths exist yet. Your restic password is the one
+thing you cannot recover from the box or from the backups, so keep it in a
+password manager.
+
 ## Commands
 
 ```
@@ -235,12 +443,23 @@ npd restart <name>
 npd logs <name> [-f]          journalctl for the app
 npd secret set <name> <NAME>  prompt for one secret value and store it
                               --stdin reads it from a pipe instead
-npd remove <name> [--purge]   remove generated config; --purge also deletes
-                              the clone and secrets, after confirmation
+npd remove <name> [--purge]   remove generated config (and the backup timer);
+                              --purge also deletes the clone, secrets and data
+                              folder, after confirmation
+npd backup setup              once per server: write /etc/npd/backup.env
+npd backup <name> [--dry-run] back up one app now; --dry-run lists the files
+npd backup list <name>        that app's snapshots
+npd restore <name> [<snapshot>] [--to <folder>]
+                              put the data back, moving the current data aside
 
 npd dev [--prefix] [--build] [--port N]     run this repo locally
 npd check [--github-outputs]                run this repo's [check] steps
 ```
+
+`npd remove --purge` shows exactly what it will delete, including the app's data
+folder, and deletes nothing unless you type `yes`. It never touches the
+off-box restic repositories; those are only ever pruned by retention. Delete
+them from the storage provider yourself if you want them gone.
 
 A bare name resolves to `git@github.com:<NPD_GITHUB_USER>/<name>.git`. Full
 git URLs work too.
@@ -368,9 +587,9 @@ with "command not found".
 - **Files you wrote yourself are never overwritten.** Every generated file
   starts with a `# Managed by npd` header, and anything without it is left
   alone with an error rather than clobbered.
-- **`npd` never deletes a clone and never runs `git clean`.** Only
-  `npd remove --purge` deletes anything, it names exactly what it will delete,
-  and it asks first.
+- **`npd` never deletes a clone or a data folder and never runs `git clean`.**
+  Only `npd remove --purge` deletes anything, it names exactly what it will
+  delete, and it asks first. `npd restore` moves aside what it replaces.
 
 ## Configuration
 
@@ -389,6 +608,12 @@ one can be overridden:
 | `NPD_NGINX_SNIPPET_DIR` | `/etc/nginx/npd.d` |
 | `NPD_STATIC_DIR` | `/var/www/npd` |
 | `NPD_BUILD_TIMEOUT` | `600` seconds per build step |
+| `NPD_DATA_ROOT` | `~/app-data` (each app's folder is `<root>/<app>`) |
+| `NPD_COMMAND` | `~/.local/bin/npd` — what the backup timer runs |
+| `NPD_ETC_BACKUP_UNIT_DIR` | `/etc/npd/systemd/backup` (under `NPD_ETC_SYSTEMD_DIR`) |
+| `NPD_BACKUP_ENV_FILE` | `/etc/npd/backup.env` |
+| `NPD_BACKUP_STATE_DIR` | `~/.local/state/npd/backup` |
+| `NPD_BACKUP_WARN_AFTER_HOURS` | `48` |
 
 `--root <dir>` relocates the entire layout under one directory, which is how
 the tests run and a convenient way to see what `npd` would do without letting
@@ -397,8 +622,9 @@ it near anything real.
 ## What it does not do
 
 No zero-downtime deploys — restarts are a `systemctl restart`. No rollback;
-recovering is `git checkout` and `npd update`. No management of databases or
-one-time setup. No multi-server, no containers, no scheduling. Apps are served
+recovering is `git checkout` and `npd update`. No schema migrations or
+other one-time setup: `npd` backs a database up but does not manage it. No
+multi-server, no containers, and no scheduling beyond the nightly backup. Apps are served
 under path prefixes on one domain; subdomains would need a per-domain include
 directory and a `domain` key.
 

@@ -67,6 +67,13 @@ Rough, unordered-within-sections. Found while migrating natpat.net onto npd
 
 ## Around the box (not npd code)
 
+- **Move pokemon, crochet and the blog into their data folders.** Per-app work,
+  done as each is touched: copy the data into `NPD_DATA_DIR`, point the app at
+  it, and update its `[backup]` paths (today pokemon and crochet keep their
+  databases in the clone, and the blog keeps `/blog`).
+- **Decide about `~/app-data/fiction` and the wedding site.** No app is
+  installed for either; archive them or keep them, and back them up if kept.
+
 - **`site`'s GitHub Action holds an unrestricted SSH key** (probably the
   unlabelled one in `authorized_keys`), and its push hook runs `site.py`, so
   that secret is effectively root. Remove the key once `site` deploys through
