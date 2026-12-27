@@ -67,6 +67,11 @@ Rough, unordered-within-sections. Found while migrating natpat.net onto npd
 
 ## Around the box (not npd code)
 
+- **Set up the backup success URL.** Until then nothing sends an alert when
+  nightly backups stop; it only shows in `npd list` and at the next deploy.
+  Make a healthchecks.io account, then run `npd backup setup` on the server and
+  give it `https://hc-ping.com/<ping key>/{app}?create=1`. Set how late a
+  backup may be before it emails on that service, not in npd.
 - **Move pokemon, crochet and the blog into their data folders.** Per-app work,
   done as each is touched: copy the data into `NPD_DATA_DIR`, point the app at
   it, and update its `[backup]` paths (today pokemon and crochet keep their
