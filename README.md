@@ -255,6 +255,18 @@ re-clone it.
   `npd` creates the folder but does not edit your repository.
 - With `sandbox = true` the data folder is bound into the sandbox and stays
   writable, like the clone.
+- `$NPD_DATA_DIR` is filled in inside `[env]` values, so an app that takes its
+  path from a setting of its own needs no code that knows about `npd`:
+
+  ```toml
+  [env]
+  DATABASE = "$NPD_DATA_DIR/app.db"
+  ```
+
+  It is the only variable expanded there (`${NPD_DATA_DIR}` works too); any
+  other `$` is passed on as written. Under `npd dev` it is `.npd-data/`. The
+  server's `npd` has to be new enough to know this **before** an app relying
+  on it is deployed: an older one passes the text through unexpanded.
 
 `npd` does not require an app to use it; an app that keeps data elsewhere
 still works, and can say where in `[backup]`.

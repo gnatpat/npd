@@ -8,6 +8,15 @@ MANAGED_HEADER = "# Managed by npd — edits will be overwritten"
 
 _SAFE_NAME_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
 
+_DATA_DIR_VARIABLE = re.compile(r"\$(?:NPD_DATA_DIR(?![A-Za-z0-9_])|\{NPD_DATA_DIR\})")
+
+
+def expand_data_dir(value: str, data_dir: Path) -> str:
+    """Fill in $NPD_DATA_DIR (or ${NPD_DATA_DIR}) in an npd.toml value. The
+    only variable npd expands: every other `$` is the app's own. Shared by
+    [env] and [backup], so both always mean the same folder."""
+    return _DATA_DIR_VARIABLE.sub(lambda _: str(data_dir), value)
+
 
 def app_name_error(name: str, what: str = "app name") -> str | None:
     """Why `name` is unsafe as a single path segment, or None if it is fine.

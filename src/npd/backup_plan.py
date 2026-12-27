@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from npd.config import BackupConfig
+from npd.paths import expand_data_dir
 
 
 def resolve_path(raw: str, *, repo: Path, data_dir: Path, source: str = "backup") -> Path:
@@ -19,7 +20,7 @@ def resolve_path(raw: str, *, repo: Path, data_dir: Path, source: str = "backup"
             f"{source} has a blank entry; a blank path would silently mean the "
             "whole clone, so name the path you want backed up"
         )
-    expanded = raw.replace("$NPD_DATA_DIR", str(data_dir))
+    expanded = expand_data_dir(raw, data_dir)
     path = Path(expanded)
     # Normalised, so `..` never reaches the manifest: a restore puts files
     # back at these exact paths.

@@ -136,3 +136,11 @@ def test_a_failing_build_step_raises_instead_of_continuing_to_run_the_app(monkey
     monkeypatch.setattr("npd.dev.subprocess.call", lambda argv, **kw: 1)
     with pytest.raises(subprocess.CalledProcessError):
         run_dev(c, tmp_path, port=8000, build=True, prefix=False, runner=RecordingRunner())
+
+
+def test_dev_env_values_can_point_into_the_checkouts_data_dir(tmp_path):
+    config = cfg(WITH_SECRET.replace('LOG_LEVEL = "info"', 'DB = "$NPD_DATA_DIR/app.db"'))
+    env = resolve_env(config, {"COLLECTION_PASSWORD": "$NPD_DATA_DIR"}, port=1, repo=tmp_path)
+    assert env["DB"] == str(tmp_path / ".npd-data" / "app.db")
+    # A secret is whatever was typed, never rewritten.
+    assert env["COLLECTION_PASSWORD"] == "$NPD_DATA_DIR"

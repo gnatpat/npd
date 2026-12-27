@@ -6,6 +6,7 @@ import threading
 from pathlib import Path
 
 from npd.config import AppConfig
+from npd.paths import expand_data_dir
 from npd.proxy import serve
 from npd.runner import Runner
 from npd.secrets import missing_secrets, read_env_file
@@ -35,14 +36,14 @@ def resolve_env(
     if absent:
         raise MissingSecrets(absent, config.secrets)
 
+    data_dir = repo / DEV_DATA_DIR
+    data_dir.mkdir(exist_ok=True)
     env = dict(os.environ)
-    env.update(config.env)
+    env.update({key: expand_data_dir(value, data_dir) for key, value in config.env.items()})
     env.update({name: dotenv[name] for name in config.secrets})
     # Safe to set PORT last and unconditionally: config.py reserves PORT and
     # PATH, so neither [env] nor [secrets] can contain them.
     env["PORT"] = str(port)
-    data_dir = repo / DEV_DATA_DIR
-    data_dir.mkdir(exist_ok=True)
     env["NPD_DATA_DIR"] = str(data_dir)
     return env
 

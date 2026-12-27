@@ -103,3 +103,11 @@ def test_a_plain_path_that_is_a_declared_sqlite_file_is_left_to_the_safe_copy(tm
     assert plan.paths == (tmp_path / "uploads",)
     assert plan.sqlite == (db,)
     assert plan.excluded == (db, Path(f"{db}-wal"), Path(f"{db}-shm"))
+
+
+def test_the_data_dir_is_spelled_the_same_ways_as_in_env(tmp_path):
+    def resolved(raw):
+        return resolve_path(raw, repo=tmp_path / "repo", data_dir=tmp_path / "data")
+
+    assert resolved("${NPD_DATA_DIR}/a.db") == tmp_path / "data" / "a.db"
+    assert resolved("$NPD_DATA_DIRECTORY/a.db") == tmp_path / "repo/$NPD_DATA_DIRECTORY/a.db"

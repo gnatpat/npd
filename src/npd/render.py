@@ -12,6 +12,7 @@ from npd.paths import (
     SYSTEMD_UNIT,
     ArtifactKind,
     Paths,
+    expand_data_dir,
 )
 
 
@@ -152,8 +153,11 @@ def render_systemd_unit(
 
     commit_line = f'Environment="NPD_COMMIT={commit}"\n' if commit else ""
 
+    # systemd does not expand variables in Environment=, so $NPD_DATA_DIR is
+    # filled in here.
+    data_dir = paths.data_dir(config.name)
     env_lines = "".join(
-        f'Environment="{key}={_escape_unit_percent(config.env[key])}"\n'
+        f'Environment="{key}={_escape_unit_percent(expand_data_dir(config.env[key], data_dir))}"\n'
         for key in sorted(config.env)
     )
     env_file_line = (
@@ -164,7 +168,7 @@ def render_systemd_unit(
     sandbox_block = (
         _SANDBOX_TEMPLATE.format(
             clone=paths.clone_dir(config.name),
-            data_dir=paths.data_dir(config.name),
+            data_dir=data_dir,
             env_dir=paths.env,
         )
         if config.service.sandbox
@@ -179,7 +183,7 @@ def render_systemd_unit(
         workdir=workdir,
         unit_path=settings.UNIT_PATH,
         port=port,
-        data_dir=paths.data_dir(config.name),
+        data_dir=data_dir,
         commit_line=commit_line,
         sandbox_block=sandbox_block,
         var_block=var_block,

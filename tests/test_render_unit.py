@@ -232,3 +232,29 @@ def test_a_sandboxed_unit_can_write_its_data_dir():
         "BindPaths=/srv/test/apps/pokemon\n"
         "BindPaths=/srv/test/app-data/pokemon\n"
     ) in out
+
+
+DATA_IN_ENV = POKEMON.replace(
+    'LOG_LEVEL = "info"\n', 'LOG_LEVEL = "info"\nDB = "$NPD_DATA_DIR/pokemon.db"\n'
+)
+
+
+def test_an_env_value_can_point_into_the_data_dir():
+    assert 'Environment="DB=/srv/test/app-data/pokemon/pokemon.db"\n' in unit(DATA_IN_ENV)
+
+
+def test_the_braced_spelling_of_the_data_dir_works_too():
+    out = unit(DATA_IN_ENV.replace("$NPD_DATA_DIR", "${NPD_DATA_DIR}"))
+    assert 'Environment="DB=/srv/test/app-data/pokemon/pokemon.db"\n' in out
+
+
+@pytest.mark.parametrize("value", ["$HOME/x", "$NPD_DATA_DIRECTORY/x", "pa$$word"])
+def test_no_other_dollar_in_an_env_value_is_touched(value):
+    out = unit(DATA_IN_ENV.replace("$NPD_DATA_DIR/pokemon.db", value))
+    assert f'Environment="DB={value}"\n' in out
+
+
+def test_a_percent_in_the_data_root_is_escaped_in_an_env_value():
+    config = parse_config(DATA_IN_ENV, repo_name="pokemon")
+    out = render_systemd_unit(config, 8151, Paths.under(Path("/srv/50%")))
+    assert 'Environment="DB=/srv/50%%/app-data/pokemon/pokemon.db"\n' in out
