@@ -31,6 +31,17 @@ UNIT_PATH = os.environ.get("NPD_UNIT_PATH") or f"{Path.home()}/.local/bin:/usr/l
 GITHUB_USER = os.environ.get("NPD_GITHUB_USER", "gnatpat")
 # Where the server's nginx answers; $NPD_PUBLIC_URL is this plus the app's path.
 SITE_URL = os.environ.get("NPD_SITE_URL") or "https://natpat.net"
+# For `npd init`, on a laptop: where a pushed app deploys to, the server's host key
+# (public, pinned in each app's workflow), and the private key locked to
+# npd-deploy that GitHub is given.
+SERVER = os.environ.get("NPD_SERVER") or "nathan@natpat.net"
+HOST_KEY = os.environ.get("NPD_HOST_KEY") or (
+    "natpat.net ssh-ed25519 "
+    "AAAAC3NzaC1lZDI1NTE5AAAAICceDEju5ZpJJptHYCPzzBsTWmb9UczxmBqGpQfQMHL8"
+)
+DEPLOY_KEY_FILE = Path(
+    os.environ.get("NPD_DEPLOY_KEY_FILE") or Path.home() / ".ssh/npd_deploy"
+)
 SYSTEMCTL = os.environ.get("NPD_SYSTEMCTL", "/usr/bin/systemctl")
 PORT_RANGE_START = int(os.environ.get("NPD_PORT_RANGE_START", "8200"))
 PORT_RANGE_END = int(os.environ.get("NPD_PORT_RANGE_END", "8300"))  # exclusive

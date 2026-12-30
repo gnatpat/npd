@@ -14,6 +14,7 @@ from npd.config import ConfigError, parse_config
 from npd.check import github_outputs, run_checks
 from npd.dev import DEFAULT_DEV_PORT, run_dev
 from npd.gitrepo import DirtyRepo
+from npd.init import init
 from npd.lock import exclusive
 from npd.paths import Paths, app_name_error
 from npd.reconcile import ApplyFailed, ForeignFile
@@ -42,6 +43,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="redirect the whole on-disk layout under this directory (testing)",
     )
     sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("init", help="start a new app here, with its GitHub repo")
+    p.add_argument("name", nargs="?", help="leave out to add what an existing repo is missing")
+    p.add_argument("--static", action="store_true", help="a static site instead of a service")
+    p.add_argument("--no-github", action="store_true", help="make only the files")
 
     p = sub.add_parser("install", help="clone, build, wire up and start an app")
     p.add_argument("name")
@@ -178,6 +184,15 @@ def _run(argv: list[str] | None = None) -> int:
 
 def _dispatch(args: argparse.Namespace, paths: Paths) -> int:
     runner = RealRunner()
+
+    if args.command == "init":
+        return init(
+            args.name,
+            cwd=Path.cwd(),
+            runner=runner,
+            static=args.static,
+            github=not args.no_github,
+        )
 
     if args.command == "install":
         # install's argument is a bare app name OR a full git URL

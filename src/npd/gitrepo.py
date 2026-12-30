@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 from npd import settings
@@ -30,6 +31,17 @@ def repo_url(name_or_url: str) -> str:
         raise ValueError(error)
 
     return f"git@github.com:{GITHUB_USER}/{name_or_url}.git"
+
+
+_GITHUB_URL = re.compile(
+    r"(?:git@github\.com:|(?:https|ssh)://(?:[^@/]+@)?github\.com/)([^/]+/[^/]+?)(?:\.git)?/?"
+)
+
+
+def github_slug(url: str) -> str | None:
+    """The `owner/name` a GitHub URL points at, or None if it is not one."""
+    match = _GITHUB_URL.fullmatch(url)
+    return match.group(1) if match else None
 
 
 def clone(url: str, dest: Path, *, runner: Runner) -> None:

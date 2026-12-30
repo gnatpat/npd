@@ -14,11 +14,12 @@ class Runner(Protocol):
         cwd: Path | None = None,
         env: dict[str, str] | None = None,
         check: bool = True,
+        input: str | None = None,
     ) -> subprocess.CompletedProcess: ...
 
 
 class RealRunner:
-    def run(self, argv, *, cwd=None, env=None, check=True):
+    def run(self, argv, *, cwd=None, env=None, check=True, input=None):
         return subprocess.run(
             list(argv),
             cwd=cwd,
@@ -26,6 +27,7 @@ class RealRunner:
             check=check,
             capture_output=True,
             text=True,
+            input=input,
         )
 
 
@@ -40,12 +42,14 @@ class RecordingRunner:
         stdout: dict[str, str] | None = None,
     ):
         self.calls: list[list[str]] = []
+        self.inputs: list[str | None] = []  # one per call
         self.results = results or {}
         self.stdout = stdout or {}
 
-    def run(self, argv, *, cwd=None, env=None, check=True):
+    def run(self, argv, *, cwd=None, env=None, check=True, input=None):
         argv = list(argv)
         self.calls.append(argv)
+        self.inputs.append(input)
         joined = " ".join(argv)
         code = next(
             (c for frag, c in self.results.items() if frag in joined), 0

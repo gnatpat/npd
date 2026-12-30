@@ -437,3 +437,21 @@ def test_secret_show_rejects_a_name_that_is_a_path(tmp_path, capsys):
 
     assert main(["--root", str(tmp_path), "secret", "show", "../x"]) == 1
     assert "slashes" in capsys.readouterr().err
+
+
+def test_init_passes_its_options_and_takes_no_lock(tmp_path, monkeypatch):
+    from npd import cli
+
+    def busy(_lock_file):
+        raise AssertionError("took the deploy lock")
+
+    monkeypatch.setattr(cli, "exclusive", busy)
+    monkeypatch.chdir(tmp_path)
+    seen = []
+    monkeypatch.setattr(cli, "init", lambda name, **k: seen.append((name, k)) or 0)
+    assert cli.main(["init", "garden", "--static", "--no-github"]) == 0
+    assert cli.main(["init"]) == 0
+    (name, options), (no_name, defaults) = seen
+    assert name == "garden" and options["static"] and not options["github"]
+    assert options["cwd"] == tmp_path
+    assert no_name is None and not defaults["static"] and defaults["github"]

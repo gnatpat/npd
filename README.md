@@ -107,6 +107,36 @@ Then, once per server:
    shell as this user can start any command as root through a unit. Never hand
    an unrestricted SSH key for this user to CI; see [Deploy on push](#deploy-on-push).
 
+## Starting an app
+
+On your laptop:
+
+```console
+$ npd init garden
+garden: wrote .github/workflows/deploy.yml, .gitignore, CLAUDE.md, npd.toml in /home/me/garden
+garden: made the private GitHub repo me/garden
+garden: gave me/garden the deploy key
+next: build the app, commit and push it, then install it on the server:
+  ssh -t me@example.com npd install garden
+```
+
+This makes the folder, a git repository and starting files for a Python service
+with a database and backups; edit or delete what does not fit. `--static` starts
+a static site instead. `--no-github` makes only the files, and needs neither `gh`
+nor the deploy key.
+
+With no name, inside a git repository, it adds whichever of those files are
+missing and never overwrites one, then does the GitHub part: a private repository
+if there is no `origin`, and the deploy key either way. Run it like that to
+finish off after `--no-github`, or if a GitHub step failed.
+
+It never commits, pushes or installs. If the first push gets to the server before
+`npd install` has run, that one deploy fails, and the next one works.
+
+It needs [`gh`](https://cli.github.com), logged in, and the deploy key from
+[Deploy on push](#deploy-on-push). `NPD_GITHUB_USER`, `NPD_SERVER`, `NPD_HOST_KEY`
+and `NPD_DEPLOY_KEY_FILE` say whose account, which server and which key.
+
 ## `npd.toml`
 
 One file at the root of each repository you deploy.
@@ -538,6 +568,7 @@ npd backup list <name>        that app's snapshots
 npd restore <name> [<snapshot>] [--to <folder>]
                               put the data back, moving the current data aside
 
+npd init [<name>] [--static] [--no-github]  start a new app, with its GitHub repo
 npd dev [--prefix] [--build] [--port N]     run this repo locally
 npd check [--github-outputs]                run this repo's [check] steps
 ```
@@ -599,7 +630,8 @@ command="/home/<user>/.local/bin/npd-deploy",restrict ssh-ed25519 AAAA… npd-de
 
 ### Once per app
 
-Add `.github/workflows/deploy.yml` to the app's repository:
+`npd init` does this for a new app (see [Starting an app](#starting-an-app)). By
+hand, add `.github/workflows/deploy.yml` to the app's repository:
 
 ```yaml
 name: deploy
@@ -689,6 +721,9 @@ one can be overridden:
 | `NPD_UNIT_PATH` | `~/.local/bin:/usr/local/bin:/usr/bin:/bin` |
 | `NPD_GITHUB_USER` | — set this to your own account |
 | `NPD_SITE_URL` | — set this to your own site, e.g. `https://example.com` |
+| `NPD_SERVER` | — set this to your own server, e.g. `me@example.com` |
+| `NPD_HOST_KEY` | — your server's, as in [Deploy on push](#deploy-on-push) |
+| `NPD_DEPLOY_KEY_FILE` | `~/.ssh/npd_deploy` |
 | `NPD_SYSTEMCTL` | `/usr/bin/systemctl` |
 | `NPD_PORT_RANGE_START` / `_END` | `8200` / `8300` (exclusive) |
 | `NPD_ETC_ENV_DIR` | `/etc/npd/env` |
