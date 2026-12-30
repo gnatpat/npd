@@ -153,6 +153,8 @@ LOG_LEVEL = "info"
 
 [secrets]                   # names and descriptions only, never values
 API_TOKEN = "token for the upload endpoint"
+# or let npd make the value, and say what to print once it has one:
+MCP_TOKEN = { description = "connector token", command = "openssl rand -hex 32", show = "https://example.com/pokemon/mcp/$MCP_TOKEN" }
 ```
 
 An absent section means "do not do that": no `[build]`, no build step; no
@@ -191,9 +193,24 @@ edit a file on the server.
 
 `npd secret set <app> <NAME>` stores a value without waiting to be asked; with
 `--stdin` it reads the value from a pipe, for `ssh server npd secret set …`.
-Use it *before* pushing the commit that declares the secret — a deploy triggered
-from CI has no terminal to prompt at, so it would otherwise fail — and to
-rotate a value later, which restarts the app if it is already loading secrets.
+Use it *before* pushing the commit that declares a secret without a `command` —
+a deploy triggered from CI has no terminal to prompt at, so it would otherwise
+fail — and to rotate a value later, which restarts the app if it is already loading secrets.
+
+An entry can be a table instead of a description:
+
+- **`command`** makes the value, so nobody is asked for it. It runs only when
+  the secret has no value yet, so later deploys never change it. It runs in the
+  clone like a build step (split into words, no shell) and must print one line.
+  If it fails, nothing is stored or deployed.
+- **`show`** is what to print for the secret, with its own `$NAME` filled in:
+  usually the finished link to paste somewhere. It works for a value you type
+  in, too. A secret with a `command` and no `show` prints as `NAME=value`; one
+  with neither is never printed.
+
+It is printed when an install, an update or `npd secret set` sets the value, and
+only on a terminal, so a deploy on push never puts it in the CI log.
+`npd secret show <app>` prints it again whenever you need it.
 
 Locally, `npd dev` reads the same names from a gitignored `.env` in the repo
 root and tells you which are missing before it starts anything.
@@ -481,6 +498,7 @@ npd restart <name>
 npd logs <name> [-f]          journalctl for the app
 npd secret set <name> <NAME>  prompt for one secret value and store it
                               --stdin reads it from a pipe instead
+npd secret show <name>        print the secrets npd.toml says how to show
 npd remove <name> [--purge]   remove generated config (and the backup timer);
                               --purge also deletes the clone, secrets and data
                               folder, after confirmation
@@ -573,8 +591,9 @@ $ gh secret set NPD_DEPLOY_KEY -R <you>/<repo> < ~/.ssh/npd_deploy
 ```
 
 Pushes to other branches show up as skipped runs. `workflow_dispatch` adds a
-"Run workflow" button for redeploying by hand. Before pushing a commit that declares a new `[secrets]` entry, run
-`npd secret set <app> <NAME>` on the server — a deploy has no terminal to
+"Run workflow" button for redeploying by hand. Before pushing a commit that declares a new
+`[secrets]` entry with no `command`, run `npd secret set <app> <NAME>` on the
+server — a deploy has no terminal to
 prompt at, so otherwise that first push fails and asks you to run
 `npd update <app>` by hand once.
 

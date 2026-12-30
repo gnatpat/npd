@@ -27,7 +27,7 @@ from npd.reconcile import (
 )
 from npd.render import render
 from npd.runner import Runner
-from npd.secrets import merge_secrets, missing_secrets, read_env_file
+from npd.secrets import merge_secrets, missing_secrets, read_env_file, shown
 from npd.static import publish, published_commit, published_paths
 
 SYSTEMCTL = settings.SYSTEMCTL
@@ -152,14 +152,71 @@ def _run_build(config: AppConfig, repo: Path) -> None:
             raise subprocess.CalledProcessError(returncode, step)
 
 
-def _collect_secrets(config: AppConfig, *, paths: Paths, prompt: Prompt) -> None:
-    if not config.secrets:
-        return
+def _generate_secret(name: str, command: str, repo: Path, *, runner: Runner) -> str:
+    """Run a secret's command in the clone and return the one line it prints.
+    An error quotes stderr but never stdout, which may be the value: a deploy
+    on push sends its errors to the CI log."""
+    failed = f"{name} was not generated, and nothing was deployed: `{command}`"
+    try:
+        result = runner.run(shlex.split(command), cwd=repo, check=False)
+    except UnicodeDecodeError:
+        raise ValueError(f"{failed} printed something that is not text") from None
+    except OSError as exc:
+        raise ValueError(f"{failed} could not be run: {exc.strerror}") from exc
+    if result.returncode != 0:
+        detail = (result.stderr or "").strip()
+        raise ValueError(
+            f"{failed} failed (exit {result.returncode})" + (f"\n{detail}" if detail else "")
+        )
+    value = result.stdout.removesuffix("\n")
+    if not value.strip():
+        raise ValueError(f"{failed} printed nothing")
+    # splitlines, as read_env_file splits: any line break it honours would
+    # truncate the value when it is read back.
+    if len(value.splitlines()) != 1:
+        raise ValueError(
+            f"{failed} printed more than one line, which an EnvironmentFile cannot represent"
+        )
+    return value
+
+
+def _collect_secrets(
+    config: AppConfig, repo: Path, *, paths: Paths, runner: Runner, prompt: Prompt
+) -> list[str]:
+    """Give every declared secret a value, and return the ones set just now.
+    Commands run first, so one that fails wastes nobody's typing."""
     env_file = paths.env_file(config.name)
     absent = missing_secrets(config.secrets, read_env_file(env_file))
     if not absent:
+        return []
+    values: dict[str, str] = {}
+    for name in absent:
+        command = config.secrets[name].command
+        if command is not None:
+            values[name] = _generate_secret(name, command, repo, runner=runner)
+    generated = list(values)
+    for name in absent:
+        if name not in values:
+            values[name] = prompt(name, config.secrets[name].description)
+    merge_secrets(env_file, values)
+    for name in generated:
+        print(
+            f"{config.name}: generated {name} (npd secret show {config.name} prints it)",
+            flush=True,
+        )
+    return absent
+
+
+def _show_fresh(config: AppConfig, names: list[str], *, paths: Paths) -> None:
+    """Print the secrets that were just set, for whoever is at the terminal.
+    Without one the output is probably a CI log, which must never hold them."""
+    if not sys.stdout.isatty():
         return
-    merge_secrets(env_file, {n: prompt(n, config.secrets[n]) for n in absent})
+    values = read_env_file(paths.env_file(config.name))
+    for name in names:
+        line = shown(name, config.secrets[name], values[name]) if values[name] else None
+        if line is not None:
+            print(f"{config.name}: {line}", flush=True)
 
 
 def _tail_journal(name: str) -> None:
@@ -253,7 +310,7 @@ def _deploy(
         assert config.service is not None
         port = allocate_port(paths, name=config.name, pinned=config.service.port)
 
-    _collect_secrets(config, paths=paths, prompt=prompt)
+    fresh = _collect_secrets(config, repo, paths=paths, runner=runner, prompt=prompt)
     paths.data_dir(config.name).mkdir(mode=0o700, parents=True, exist_ok=True)
     _run_build(config, repo)
 
@@ -325,6 +382,8 @@ def _deploy(
         _tail_journal(config.name)
     # Even after a failed health check: the app's data still needs backing up.
     _finish_backups(config, paths=paths, runner=runner)
+    # Even then too: the values are stored, so the next deploy will not show them.
+    _show_fresh(config, fresh, paths=paths)
     return 0 if healthy else 1
 
 
@@ -650,9 +709,42 @@ def set_secret(
     # the app declares the secret its unit has no EnvironmentFile= line, so a
     # restart would do nothing and claim otherwise.
     unit = paths.systemd_unit_file(name)
+    result = 0
     if unit.exists() and "EnvironmentFile=" in unit.read_text():
-        return restart(name, paths=paths, runner=runner)
-    print(f"{name}: will be used from the next deploy", flush=True)
+        result = restart(name, paths=paths, runner=runner)
+    else:
+        print(f"{name}: will be used from the next deploy", flush=True)
+
+    # The app may not be cloned yet, or not declare this secret: then nothing
+    # says how to show it, and storing it was the job.
+    try:
+        config, _ = load_app(name, paths=paths, runner=runner)
+    except (ConfigError, OSError):
+        return result
+    if secret in config.secrets:
+        _show_fresh(config, [secret], paths=paths)
+    return result
+
+
+def show_secrets(name: str, *, paths: Paths, runner: Runner) -> int:
+    """Print every secret npd.toml says how to show. Unlike a deploy it does so
+    with no terminal too: it was asked to, and a deploy key cannot run it."""
+    config, _ = load_app(name, paths=paths, runner=runner)
+    if not config.secrets:
+        print(f"{name}: declares no secrets")
+        return 0
+    values = read_env_file(paths.env_file(config.name))
+    for key in sorted(config.secrets):
+        if key not in values:
+            print(f"{name}: {key} has no value yet; the next `npd update {name}` sets it")
+            continue
+        line = shown(key, config.secrets[key], values[key])
+        if line is None:
+            print(f"{name}: {key} is hidden; its [secrets] entry has no `show`")
+        elif not values[key]:
+            print(f"{name}: {key} is empty")
+        else:
+            print(f"{name}: {line}")
     return 0
 
 

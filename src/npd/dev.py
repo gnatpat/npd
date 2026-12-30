@@ -34,7 +34,7 @@ def resolve_env(
     declared secret has no value, rather than letting the app die confusingly."""
     absent = missing_secrets(config.secrets, dotenv)
     if absent:
-        raise MissingSecrets(absent, config.secrets)
+        raise MissingSecrets(absent, {n: config.secrets[n].description for n in absent})
 
     data_dir = repo / DEV_DATA_DIR
     data_dir.mkdir(exist_ok=True)

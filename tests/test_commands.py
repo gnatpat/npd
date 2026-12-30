@@ -6,7 +6,8 @@ from pathlib import Path
 import pytest
 
 from npd.backup import write_status
-from npd.commands import SYSTEMCTL as SYSTEMCTL_BIN, install, set_secret, status_of, update
+from npd.commands import SYSTEMCTL as SYSTEMCTL_BIN
+from npd.commands import install, set_secret, show_secrets, status_of, update
 from npd.paths import MANAGED_HEADER, Paths
 from npd.runner import RecordingRunner
 from npd.secrets import read_env_file
@@ -1189,3 +1190,219 @@ def test_install_gives_no_hint_and_makes_no_restic_call_without_backup_env(tmp_p
     assert install("pokemon", paths=paths, runner=runner, prompt=answer()) == 0
     assert "npd restore" not in capsys.readouterr().out
     assert not runner.ran("restic")
+
+
+# --- secrets npd makes itself
+
+LINK = "https://natpat.net/pokemon/mcp/"
+GENERATED_TOML = (
+    POKEMON_TOML
+    + 'MCP_TOKEN = { description = "connector token", command = "openssl rand -hex 32", '
+    + f'show = "{LINK}$MCP_TOKEN" }}\n'
+)
+
+
+class OpensslRunner(RecordingRunner):
+    """Records where the secret's command ran, and what it answers."""
+
+    def __init__(self, out="3f9a\n", *, code=0):
+        super().__init__(results={"openssl": code}, stdout={"openssl": out})
+        self.cwd = None
+
+    def run(self, argv, *, cwd=None, env=None, check=True):
+        if argv[0] == "openssl":
+            self.cwd = cwd
+        return super().run(argv, cwd=cwd, env=env, check=check)
+
+
+def on_a_terminal(monkeypatch, yes=True):
+    import sys
+
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: yes)
+
+
+def test_install_generates_a_secret_without_prompting(tmp_path, capsys):
+    paths = Paths.under(tmp_path)
+    repo = make_repo(paths, "pokemon", GENERATED_TOML)
+    asked = []
+    runner = OpensslRunner()
+    install(
+        "pokemon", paths=paths, runner=runner,
+        prompt=lambda name, description: asked.append((name, description)) or "pw",
+    )
+    assert asked == [("COLLECTION_PASSWORD", "the password")]
+    assert read_env_file(paths.env_file("pokemon"))["MCP_TOKEN"] == "3f9a"
+    assert ["openssl", "rand", "-hex", "32"] in runner.calls
+    assert runner.cwd == repo
+    assert (
+        "pokemon: generated MCP_TOKEN (npd secret show pokemon prints it)"
+        in capsys.readouterr().out
+    )
+
+
+def test_a_generated_secret_is_shown_at_the_end_on_a_terminal(tmp_path, capsys, monkeypatch):
+    paths = Paths.under(tmp_path)
+    make_repo(paths, "pokemon", GENERATED_TOML)
+    on_a_terminal(monkeypatch)
+    install("pokemon", paths=paths, runner=OpensslRunner(), prompt=answer("hunter2"))
+    out = capsys.readouterr().out
+    assert out.splitlines()[-1] == f"pokemon: {LINK}3f9a"
+    assert "hunter2" not in out
+
+
+def test_a_generated_secret_is_never_printed_without_a_terminal(tmp_path, capsys, monkeypatch):
+    # A deploy on push writes its output to the GitHub Actions log.
+    paths = Paths.under(tmp_path)
+    make_repo(paths, "pokemon", GENERATED_TOML)
+    on_a_terminal(monkeypatch, False)
+    install("pokemon", paths=paths, runner=OpensslRunner(), prompt=answer())
+    captured = capsys.readouterr()
+    assert "generated MCP_TOKEN" in captured.out
+    assert "3f9a" not in captured.out + captured.err
+
+
+def test_the_link_is_still_shown_after_a_failed_health_check(tmp_path, capsys, monkeypatch):
+    # The value is set by then, so the next deploy would not show it.
+    paths = Paths.under(tmp_path)
+    make_repo(paths, "pokemon", GENERATED_TOML)
+    on_a_terminal(monkeypatch)
+    monkeypatch.setattr("npd.commands.wait_healthy", lambda *a, **k: False)
+    monkeypatch.setattr("npd.commands._tail_journal", lambda name: None)
+    assert install("pokemon", paths=paths, runner=OpensslRunner(), prompt=answer()) == 1
+    assert f"{LINK}3f9a" in capsys.readouterr().out
+
+
+def test_a_later_deploy_neither_regenerates_nor_shows_a_secret(tmp_path, capsys, monkeypatch):
+    paths = Paths.under(tmp_path)
+    make_repo(paths, "pokemon", GENERATED_TOML)
+    install("pokemon", paths=paths, runner=OpensslRunner(), prompt=answer())
+    capsys.readouterr()
+    on_a_terminal(monkeypatch)
+    again = OpensslRunner("different\n")
+    install("pokemon", paths=paths, runner=again, prompt=answer())
+    assert not again.ran("openssl")
+    assert read_env_file(paths.env_file("pokemon"))["MCP_TOKEN"] == "3f9a"
+    assert LINK not in capsys.readouterr().out
+
+
+def test_an_update_generates_a_newly_declared_secret_with_nobody_to_ask(tmp_path):
+    paths = Paths.under(tmp_path)
+    repo = make_repo(paths, "pokemon", POKEMON_TOML)
+    install("pokemon", paths=paths, runner=RecordingRunner(), prompt=answer("first"))
+    (repo / "npd.toml").write_text(GENERATED_TOML)
+
+    def nobody(name, description):
+        raise AssertionError("prompted")
+
+    assert update("pokemon", paths=paths, runner=OpensslRunner(), prompt=nobody) == 0
+    assert read_env_file(paths.env_file("pokemon")) == {
+        "COLLECTION_PASSWORD": "first",
+        "MCP_TOKEN": "3f9a",
+    }
+
+
+@pytest.mark.parametrize(
+    ("out", "code", "why"),
+    [
+        ("leaked\n", 1, "exit 1"),
+        ("\n", 0, "printed nothing"),
+        ("leaked\nleaked\n", 0, "more than one line"),
+    ],
+)
+def test_a_command_that_makes_no_usable_value_stores_and_builds_nothing(
+    tmp_path, monkeypatch, out, code, why
+):
+    paths = Paths.under(tmp_path)
+    make_repo(paths, "pokemon", GENERATED_TOML + '[build]\nsteps = ["true"]\n')
+    built = []
+    monkeypatch.setattr("npd.commands.run_step", lambda *a, **k: built.append(a) or 0)
+    with pytest.raises(ValueError, match=f"MCP_TOKEN.*{why}") as exc:
+        install(
+            "pokemon", paths=paths, runner=OpensslRunner(out, code=code), prompt=answer()
+        )
+    # The output may be the value itself, and errors reach the CI log too.
+    assert "leaked" not in str(exc.value)
+    assert not paths.env_file("pokemon").exists()
+    assert built == []
+
+
+def test_a_command_that_is_not_installed_names_the_secret(tmp_path):
+    paths = Paths.under(tmp_path)
+    make_repo(paths, "pokemon", GENERATED_TOML)
+
+    class Missing(RecordingRunner):
+        def run(self, argv, **kwargs):
+            if argv[0] == "openssl":
+                raise FileNotFoundError(2, "No such file or directory", "openssl")
+            return super().run(argv, **kwargs)
+
+    with pytest.raises(ValueError, match="MCP_TOKEN.*openssl rand -hex 32"):
+        install("pokemon", paths=paths, runner=Missing(), prompt=answer())
+    assert not paths.env_file("pokemon").exists()
+
+
+def test_a_command_that_prints_bytes_is_refused(tmp_path):
+    from npd.commands import _generate_secret
+    from npd.runner import RealRunner
+
+    with pytest.raises(ValueError, match="KEY.*not text"):
+        _generate_secret("KEY", r"printf '\377\376'", tmp_path, runner=RealRunner())
+
+
+def test_secret_show_prints_showable_secrets_and_hides_the_rest(tmp_path, capsys, monkeypatch):
+    paths = Paths.under(tmp_path)
+    make_repo(paths, "pokemon", GENERATED_TOML)
+    install("pokemon", paths=paths, runner=OpensslRunner(), prompt=answer("hunter2"))
+    capsys.readouterr()
+    # `ssh server npd secret show pokemon` has no terminal, and was asked to.
+    on_a_terminal(monkeypatch, False)
+    assert show_secrets("pokemon", paths=paths, runner=RecordingRunner()) == 0
+    out = capsys.readouterr().out
+    assert f"pokemon: {LINK}3f9a\n" in out
+    assert "COLLECTION_PASSWORD is hidden" in out
+    assert "hunter2" not in out
+
+
+def test_secret_show_says_when_a_secret_has_no_value_or_an_empty_one(tmp_path, capsys):
+    from npd.secrets import write_env_file
+
+    paths = Paths.under(tmp_path)
+    make_repo(paths, "pokemon", GENERATED_TOML)
+    write_env_file(paths.env_file("pokemon"), {"MCP_TOKEN": ""})
+    assert show_secrets("pokemon", paths=paths, runner=RecordingRunner()) == 0
+    out = capsys.readouterr().out
+    assert "MCP_TOKEN is empty" in out
+    assert "COLLECTION_PASSWORD has no value yet" in out
+    assert LINK not in out
+
+
+def test_secret_show_with_no_declared_secrets_says_so(tmp_path, capsys):
+    paths = Paths.under(tmp_path)
+    make_repo(paths, "pokemon", POKEMON_TOML.partition("[secrets]")[0])
+    assert show_secrets("pokemon", paths=paths, runner=RecordingRunner()) == 0
+    assert "pokemon: declares no secrets" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("terminal", [True, False])
+def test_secret_set_shows_the_link_only_on_a_terminal(tmp_path, capsys, monkeypatch, terminal):
+    paths = Paths.under(tmp_path)
+    make_repo(paths, "pokemon", GENERATED_TOML)
+    install("pokemon", paths=paths, runner=OpensslRunner(), prompt=answer())
+    capsys.readouterr()
+    on_a_terminal(monkeypatch, terminal)
+    set_secret(
+        "pokemon", "MCP_TOKEN", paths=paths, runner=RecordingRunner(), prompt=answer("new")
+    )
+    assert (f"{LINK}new" in capsys.readouterr().out) is terminal
+
+
+def test_secret_set_still_works_when_the_npd_toml_is_unreadable(tmp_path, monkeypatch, capsys):
+    # Setting a value must not depend on the clone: it can come before it.
+    paths = Paths.under(tmp_path)
+    make_repo(paths, "pokemon", "not toml [")
+    on_a_terminal(monkeypatch)
+    assert set_secret(
+        "pokemon", "MCP_TOKEN", paths=paths, runner=RecordingRunner(), prompt=answer("new")
+    ) == 0
+    assert read_env_file(paths.env_file("pokemon")) == {"MCP_TOKEN": "new"}
+    assert "new" not in capsys.readouterr().out

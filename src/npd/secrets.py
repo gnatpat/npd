@@ -1,5 +1,8 @@
 import os
+from collections.abc import Iterable
 from pathlib import Path
+
+from npd.config import VARIABLE, SecretConfig
 
 # systemd's EnvironmentFile parser takes bare KEY=VALUE lines and does not
 # strip quotes the way a shell would, so values are written unquoted.
@@ -44,6 +47,15 @@ def merge_secrets(path: Path, new: dict[str, str]) -> None:
     write_env_file(path, merged)
 
 
-def missing_secrets(declared: dict[str, str], existing: dict[str, str]) -> list[str]:
+def missing_secrets(declared: Iterable[str], existing: dict[str, str]) -> list[str]:
     """Declared secret names with no value on this machine yet."""
     return [name for name in sorted(declared) if name not in existing]
+
+
+def shown(name: str, secret: SecretConfig, value: str) -> str | None:
+    """What to print for this secret, or None if it is never printed: a value
+    someone typed in stays hidden unless npd.toml says how to show it."""
+    if secret.show is not None:
+        # config.py allows only the secret's own variable, matched whole.
+        return VARIABLE.sub(lambda _: value, secret.show)
+    return f"{name}={value}" if secret.command is not None else None

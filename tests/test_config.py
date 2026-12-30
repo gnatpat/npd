@@ -1,6 +1,12 @@
 import pytest
 
-from npd.config import RESERVED_APP_NAMES, BackupConfig, ConfigError, parse_config
+from npd.config import (
+    RESERVED_APP_NAMES,
+    BackupConfig,
+    ConfigError,
+    SecretConfig,
+    parse_config,
+)
 
 SERVICE_TOML = """
 [app]
@@ -50,7 +56,9 @@ def test_parses_a_service():
     assert c.nginx.path == "/pokemon/"
     assert c.nginx.strip_prefix is False
     assert c.nginx.client_max_body_size == "10m"
-    assert c.secrets == {"COLLECTION_PASSWORD": "password for the collection upload endpoint"}
+    assert c.secrets == {
+        "COLLECTION_PASSWORD": SecretConfig("password for the collection upload endpoint")
+    }
 
 
 def test_parses_a_static_app():
@@ -658,3 +666,53 @@ def test_an_app_cannot_be_named_after_a_backup_subcommand(name):
 def test_a_static_app_may_declare_backup():
     config = parse_config(STATIC_TOML + BACKUP, repo_name="boggle")
     assert config.backup is not None
+
+
+# --- [secrets] entries that say how to make the value and what to show
+
+
+def secret(entry: str) -> SecretConfig:
+    toml = f'[service]\nstart = "run"\n[secrets]\nMCP_TOKEN = {entry}\n'
+    return parse_config(toml, repo_name="docs").secrets["MCP_TOKEN"]
+
+
+def test_a_secret_can_name_a_command_and_what_to_show():
+    assert secret(
+        '{ description = "connector token", command = "openssl rand -hex 32", '
+        'show = "https://natpat.net/docs/mcp/$MCP_TOKEN" }'
+    ) == SecretConfig(
+        "connector token",
+        command="openssl rand -hex 32",
+        show="https://natpat.net/docs/mcp/$MCP_TOKEN",
+    )
+
+
+def test_a_plain_string_secret_is_just_a_description():
+    assert secret('"connector token"') == SecretConfig("connector token", None, None)
+
+
+def test_a_secrets_command_may_contain_quotes():
+    # Unlike [env] values it never reaches the generated unit.
+    command = """python3 -c "print('x')\""""
+    assert secret(f"{{ description = 'd', command = '''{command}''' }}").command == command
+
+
+@pytest.mark.parametrize(
+    ("entry", "why"),
+    [
+        ('{ description = "d", comand = "x" }', "unknown key secrets.MCP_TOKEN.comand"),
+        ('{ command = "x" }', "needs a description"),
+        ('{ description = 5 }', "description must be a string"),
+        ('{ description = "d", command = 5 }', "command must be a string"),
+        ('{ description = "d", show = 5 }', "show must be a string"),
+        ('{ description = "d", command = " " }', "command is empty"),
+        ("""{ description = "d", command = "echo 'x" }""", "command cannot be split"),
+        ('{ description = "d", show = "https://x/" }', r"must contain \$MCP_TOKEN"),
+        ('{ description = "d", show = "https://x/$MCP_TOKEN_2" }', r"only \$MCP_TOKEN"),
+        ('{ description = "d", show = "$MCP_TOKEN $HOME" }', r"only \$MCP_TOKEN"),
+        ('{ description = "d", show = "$MCP_TOKEN costs $5" }', r"only \$MCP_TOKEN"),
+    ],
+)
+def test_a_secret_table_that_cannot_work_is_rejected(entry, why):
+    with pytest.raises(ConfigError, match=why):
+        secret(entry)

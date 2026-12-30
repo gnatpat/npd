@@ -1,4 +1,5 @@
 import re
+import shlex
 import tomllib
 from dataclasses import dataclass, field
 from typing import Any
@@ -30,7 +31,7 @@ def _has_invalid_chars(value: str) -> str | None:
     return None
 
 
-def _check_reserved_names(env: dict[str, str], secrets: dict[str, str]) -> None:
+def _check_reserved_names(env: dict[str, str], secrets: dict[str, Any]) -> None:
     """Reject PORT, PATH and NPD_DATA_DIR in either [env] or [secrets]: PORT is assigned by
     npd and PATH is set explicitly in the generated unit, so an app
     declaring either would silently fight the generated values."""
@@ -181,6 +182,16 @@ class NginxConfig:
 
 
 @dataclass(frozen=True)
+class SecretConfig:
+    """One [secrets] entry. `command` makes the value when there is none yet;
+    `show` is what to print for it, with the secret's own $NAME filled in."""
+
+    description: str
+    command: str | None = None
+    show: str | None = None
+
+
+@dataclass(frozen=True)
 class AppConfig:
     name: str
     type: str
@@ -191,7 +202,7 @@ class AppConfig:
     check: CheckConfig | None = None
     backup: BackupConfig | None = None
     env: dict[str, str] = field(default_factory=dict)
-    secrets: dict[str, str] = field(default_factory=dict)
+    secrets: dict[str, SecretConfig] = field(default_factory=dict)
 
     @property
     def is_static(self) -> bool:
@@ -219,12 +230,11 @@ def parse_config(text: str, *, repo_name: str) -> AppConfig:
     _validate_app_name(name)
     env_table = _table(raw, "env")
     env = {str(k): str(v) for k, v in env_table.items()}
-    secrets_table = _table(raw, "secrets")
-    secrets = {str(k): str(v) for k, v in secrets_table.items()}
+    secrets = {str(k): _parse_secret(str(k), v) for k, v in _table(raw, "secrets").items()}
 
     _check_reserved_names(env, secrets)
     _check_value_characters(env, "env")
-    _check_value_characters(secrets, "secrets")
+    _check_value_characters({k: s.description for k, s in secrets.items()}, "secrets")
 
     both = sorted(set(env) & set(secrets))
     if both:
@@ -273,6 +283,54 @@ def parse_config(text: str, *, repo_name: str) -> AppConfig:
         env=env,
         secrets=secrets,
     )
+
+
+_SECRET_KEYS = ("description", "command", "show")
+VARIABLE = re.compile(r"\$([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def _parse_secret(name: str, value: Any) -> SecretConfig:
+    """A description on its own, or a table that can also say how to make the
+    value and what to show for it. Neither reaches the generated unit, so they
+    may hold characters an [env] value may not."""
+    if not isinstance(value, dict):
+        return SecretConfig(str(value))
+    where = f"secrets.{name}"
+    for key in value:
+        if key not in _SECRET_KEYS:
+            raise ConfigError(
+                f"unknown key {where}.{key}; a secret accepts {', '.join(_SECRET_KEYS)}"
+            )
+    fields = {key: _string(v, key, where) for key, v in value.items()}
+    if "description" not in fields:
+        raise ConfigError(
+            f"{where} needs a description; it is what `npd dev` and the prompt "
+            "say the secret is for"
+        )
+
+    command = fields.get("command")
+    if command is not None:
+        try:
+            argv = shlex.split(command)
+        except ValueError as exc:
+            raise ConfigError(f"{where}.command cannot be split into words: {exc}") from exc
+        if not argv:
+            raise ConfigError(f"{where}.command is empty; leave it out to be asked for the value")
+
+    show = fields.get("show")
+    if show is not None:
+        names = VARIABLE.findall(show)
+        if set(names) - {name} or "$" in VARIABLE.sub("", show):
+            raise ConfigError(
+                f"{where}.show may use only ${name}: npd fills in nothing else, so any "
+                "other $ would be printed as it is"
+            )
+        if name not in names:
+            raise ConfigError(
+                f"{where}.show must contain ${name}, which is replaced by the value; "
+                "without it there is nothing secret to show"
+            )
+    return SecretConfig(**fields)
 
 
 def _parse_build(raw: dict[str, Any] | None) -> BuildConfig | None:

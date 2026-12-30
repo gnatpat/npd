@@ -67,7 +67,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("name")
     p.add_argument("--purge", action="store_true", help="also delete clone and secrets")
 
-    p = sub.add_parser("secret", help="store a secret value for an app")
+    p = sub.add_parser("secret", help="store or show an app's secret values")
     secret_sub = p.add_subparsers(dest="secret_command", required=True)
     p = secret_sub.add_parser("set", help="prompt for one secret and store it")
     p.add_argument("name")
@@ -77,6 +77,9 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="read the value from stdin instead of prompting (one trailing newline is removed)",
     )
+
+    p = secret_sub.add_parser("show", help="print the secrets npd.toml says how to show")
+    p.add_argument("name")
 
     p = sub.add_parser("dev", help="run this repo locally")
     p.add_argument("--prefix", action="store_true", help="serve under the nginx route")
@@ -165,6 +168,8 @@ def _run(argv: list[str] | None = None) -> int:
     # A restore stops and restarts the app; one --to somewhere else touches
     # nothing a deploy does.
     locked = args.command in _LOCKED_COMMANDS or (args.command == "restore" and args.to is None)
+    if args.command == "secret" and args.secret_command == "show":
+        locked = False
     if locked:
         with exclusive(paths.lock_file):
             return _dispatch(args, paths)
@@ -208,6 +213,8 @@ def _dispatch(args: argparse.Namespace, paths: Paths) -> int:
 
     if args.command == "secret":
         _validated(args.name)
+        if args.secret_command == "show":
+            return commands.show_secrets(args.name, paths=paths, runner=runner)
         # A value piped in (ssh without -t has no terminal, which _prompt
         # refuses) keeps everything but the single trailing newline `echo`
         # and here-strings add -- a password may legitimately end in spaces.

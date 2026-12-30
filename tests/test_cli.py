@@ -417,3 +417,23 @@ def test_list_output_has_a_backup_column(tmp_path, capsys):
     install("pokemon", paths=paths, runner=RecordingRunner(), prompt=answer())
     assert cli.main(["--root", str(tmp_path), "list"]) == 0
     assert "never" in capsys.readouterr().out
+
+
+def test_secret_show_does_not_wait_for_a_deploy(tmp_path, monkeypatch):
+    from npd import cli
+
+    def busy(_lock_file):
+        raise AssertionError("took the deploy lock")
+
+    monkeypatch.setattr(cli, "exclusive", busy)
+    called = []
+    monkeypatch.setattr(cli.commands, "show_secrets", lambda name, **k: called.append(name) or 0)
+    assert cli.main(["--root", str(tmp_path), "secret", "show", "docs"]) == 0
+    assert called == ["docs"]
+
+
+def test_secret_show_rejects_a_name_that_is_a_path(tmp_path, capsys):
+    from npd.cli import main
+
+    assert main(["--root", str(tmp_path), "secret", "show", "../x"]) == 1
+    assert "slashes" in capsys.readouterr().err

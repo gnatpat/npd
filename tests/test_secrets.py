@@ -1,9 +1,11 @@
 import stat
 
+from npd.config import SecretConfig
 from npd.secrets import (
     merge_secrets,
     missing_secrets,
     read_env_file,
+    shown,
     write_env_file,
 )
 
@@ -96,3 +98,23 @@ def test_tightens_permissions_on_existing_world_readable_file(tmp_path):
     # Write via write_env_file should tighten permissions
     write_env_file(path, {"NEW": "secret"})
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_a_shown_secret_replaces_only_its_own_whole_name():
+    one = SecretConfig("d", show="https://x/mcp/$MCP_TOKEN")
+    two = SecretConfig("d", show="https://x/mcp/$MCP_TOKEN_2")
+    assert shown("MCP_TOKEN", one, "aaa") == "https://x/mcp/aaa"
+    assert shown("MCP_TOKEN_2", two, "bbb") == "https://x/mcp/bbb"
+
+
+def test_a_generated_secret_without_show_is_its_name_and_value():
+    assert shown("KEY", SecretConfig("d", command="make-key"), "v") == "KEY=v"
+
+
+def test_a_prompted_secret_without_show_is_hidden():
+    assert shown("APP_PASSWORD", SecretConfig("d"), "hunter2") is None
+
+
+def test_a_value_with_backslashes_is_shown_exactly():
+    # A regex replacement string would read \\1 as a group reference.
+    assert shown("KEY", SecretConfig("d", show="<$KEY>"), r"a\1$KEY") == r"<a\1$KEY>"
