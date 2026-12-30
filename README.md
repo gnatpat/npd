@@ -205,8 +205,8 @@ An entry can be a table instead of a description:
   If it fails, nothing is stored or deployed.
 - **`show`** is what to print for the secret, with its own `$NAME` filled in:
   usually the finished link to paste somewhere. It works for a value you type
-  in, too. A secret with a `command` and no `show` prints as `NAME=value`; one
-  with neither is never printed.
+  in, too. A secret with a `command` and no `show` prints as its bare value; one
+  with neither is never printed. Each line starts with the secret's name.
 
 It is printed when an install, an update or `npd secret set` sets the value, and
 only on a terminal, so a deploy on push never puts it in the CI log.

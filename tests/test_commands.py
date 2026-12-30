@@ -1246,7 +1246,7 @@ def test_a_generated_secret_is_shown_at_the_end_on_a_terminal(tmp_path, capsys, 
     on_a_terminal(monkeypatch)
     install("pokemon", paths=paths, runner=OpensslRunner(), prompt=answer("hunter2"))
     out = capsys.readouterr().out
-    assert out.splitlines()[-1] == f"pokemon: {LINK}3f9a"
+    assert out.splitlines()[-1] == f"pokemon: MCP_TOKEN: {LINK}3f9a"
     assert "hunter2" not in out
 
 
@@ -1358,7 +1358,7 @@ def test_secret_show_prints_showable_secrets_and_hides_the_rest(tmp_path, capsys
     on_a_terminal(monkeypatch, False)
     assert show_secrets("pokemon", paths=paths, runner=RecordingRunner()) == 0
     out = capsys.readouterr().out
-    assert f"pokemon: {LINK}3f9a\n" in out
+    assert f"pokemon: MCP_TOKEN: {LINK}3f9a\n" in out
     assert "COLLECTION_PASSWORD is hidden" in out
     assert "hunter2" not in out
 
@@ -1406,3 +1406,17 @@ def test_secret_set_still_works_when_the_npd_toml_is_unreadable(tmp_path, monkey
     ) == 0
     assert read_env_file(paths.env_file("pokemon")) == {"MCP_TOKEN": "new"}
     assert "new" not in capsys.readouterr().out
+
+
+def test_secret_show_says_which_secret_each_link_is_for(tmp_path, capsys):
+    # coach has a token per athlete: unlabelled, the two links look the same.
+    from npd.secrets import write_env_file
+
+    paths = Paths.under(tmp_path)
+    second = f'MCP_TOKEN_2 = {{ description = "d", show = "{LINK}$MCP_TOKEN_2" }}\n'
+    make_repo(paths, "pokemon", GENERATED_TOML + second)
+    write_env_file(paths.env_file("pokemon"), {"MCP_TOKEN": "aaa", "MCP_TOKEN_2": "bbb"})
+    show_secrets("pokemon", paths=paths, runner=RecordingRunner())
+    out = capsys.readouterr().out
+    assert f"pokemon: MCP_TOKEN: {LINK}aaa\n" in out
+    assert f"pokemon: MCP_TOKEN_2: {LINK}bbb\n" in out

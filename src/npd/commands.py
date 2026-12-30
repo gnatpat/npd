@@ -214,9 +214,9 @@ def _show_fresh(config: AppConfig, names: list[str], *, paths: Paths) -> None:
         return
     values = read_env_file(paths.env_file(config.name))
     for name in names:
-        line = shown(name, config.secrets[name], values[name]) if values[name] else None
+        line = shown(config.secrets[name], values[name]) if values[name] else None
         if line is not None:
-            print(f"{config.name}: {line}", flush=True)
+            print(f"{config.name}: {name}: {line}", flush=True)
 
 
 def _tail_journal(name: str) -> None:
@@ -738,13 +738,13 @@ def show_secrets(name: str, *, paths: Paths, runner: Runner) -> int:
         if key not in values:
             print(f"{name}: {key} has no value yet; the next `npd update {name}` sets it")
             continue
-        line = shown(key, config.secrets[key], values[key])
+        line = shown(config.secrets[key], values[key])
         if line is None:
             print(f"{name}: {key} is hidden; its [secrets] entry has no `show`")
         elif not values[key]:
             print(f"{name}: {key} is empty")
         else:
-            print(f"{name}: {line}")
+            print(f"{name}: {key}: {line}")
     return 0
 
 

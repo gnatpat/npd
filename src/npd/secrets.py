@@ -52,10 +52,10 @@ def missing_secrets(declared: Iterable[str], existing: dict[str, str]) -> list[s
     return [name for name in sorted(declared) if name not in existing]
 
 
-def shown(name: str, secret: SecretConfig, value: str) -> str | None:
+def shown(secret: SecretConfig, value: str) -> str | None:
     """What to print for this secret, or None if it is never printed: a value
     someone typed in stays hidden unless npd.toml says how to show it."""
     if secret.show is not None:
         # config.py allows only the secret's own variable, matched whole.
         return VARIABLE.sub(lambda _: value, secret.show)
-    return f"{name}={value}" if secret.command is not None else None
+    return value if secret.command is not None else None
