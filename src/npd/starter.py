@@ -121,7 +121,7 @@ def starter_files(name: str, *, static: bool = False) -> dict[str, str]:
             name=name, module=_module(name)
         ),
         ".github/workflows/deploy.yml": _WORKFLOW.format(
-            name=name, server=settings.SERVER, host_key=settings.HOST_KEY
+            name=name, server=settings.required("SERVER"), host_key=settings.required("HOST_KEY")
         ),
         ".gitignore": _GITIGNORE,
         "CLAUDE.md": _CLAUDE_MD,

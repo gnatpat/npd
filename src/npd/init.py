@@ -83,7 +83,7 @@ def init(
         slug = None if new else _origin_slug(repo, runner=runner)
     create = github and slug is None
     if create:
-        slug = f"{settings.GITHUB_USER}/{repo.name}"
+        slug = f"{settings.required('GITHUB_USER')}/{repo.name}"
         if runner.run(["gh", "repo", "view", slug], check=False).returncode == 0:
             raise ValueError(
                 f"{slug} already exists on GitHub; clone it and run `npd init` inside it, "
@@ -121,10 +121,10 @@ def init(
     print(f"{name}: gave {slug} the deploy key", flush=True)
 
     owner, repo_name = slug.split("/")
-    mine = owner.lower() == settings.GITHUB_USER.lower()  # GitHub ignores case
+    mine = owner.lower() == (settings.GITHUB_USER or "").lower()  # GitHub ignores case
     source = repo_name if mine else f"git@github.com:{slug}.git"
     print(
         "next: build the app, commit and push it, then install it on the server:\n"
-        f"  ssh -t {settings.SERVER} npd install {source}"
+        f"  ssh -t {settings.required('SERVER')} npd install {source}"
     )
     return 0

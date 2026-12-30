@@ -5,8 +5,6 @@ from npd import settings
 from npd.paths import app_name_error
 from npd.runner import Runner
 
-GITHUB_USER = settings.GITHUB_USER
-
 
 class DirtyRepo(Exception):
     """The working tree has local changes; npd will not touch it."""
@@ -30,7 +28,7 @@ def repo_url(name_or_url: str) -> str:
     if error:
         raise ValueError(error)
 
-    return f"git@github.com:{GITHUB_USER}/{name_or_url}.git"
+    return f"git@github.com:{settings.required('GITHUB_USER')}/{name_or_url}.git"
 
 
 _GITHUB_URL = re.compile(

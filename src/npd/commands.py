@@ -22,7 +22,6 @@ from npd.paths import (
     BACKUP_TIMER,
     ArtifactKind,
     Paths,
-    public_url,
 )
 from npd.ports import allocate_port, ports_in_use
 from npd.reconcile import (
@@ -216,8 +215,8 @@ def _collect_secrets(
 
 def _shown(config: AppConfig, name: str, value: str) -> str | None:
     # With no route nothing uses the address: config.py refuses it.
-    url = public_url(config.nginx.path) if config.nginx else ""
-    return shown(config.secrets[name], value, url)
+    route = config.nginx.path if config.nginx else ""
+    return shown(config.secrets[name], value, route)
 
 
 def _show_fresh(config: AppConfig, names: list[str], *, paths: Paths) -> None:

@@ -211,3 +211,11 @@ def test_someone_elses_repo_is_installed_by_its_full_address(work, capsys):
 )
 def test_github_slug(url, slug):
     assert github_slug(url) == slug
+
+
+@pytest.mark.parametrize("setting", ["GITHUB_USER", "SERVER", "HOST_KEY"])
+def test_a_missing_setting_is_reported_before_anything_is_made(work, monkeypatch, setting):
+    monkeypatch.setattr(f"npd.settings.{setting}", None)
+    with pytest.raises(ValueError, match=setting.lower()):
+        init("garden", cwd=work, runner=GitHub())
+    assert list(work.iterdir()) == []

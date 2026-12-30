@@ -335,7 +335,7 @@ def _parse_secret(name: str, value: Any) -> SecretConfig:
 
     show = fields.get("show")
     if show is not None:
-        rest = expand_public_url(show, "")
+        rest = expand_public_url(show, "", site="")
         names = VARIABLE.findall(rest)
         if set(names) - {name} or "$" in VARIABLE.sub("", rest):
             raise ConfigError(

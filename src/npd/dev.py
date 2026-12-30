@@ -6,7 +6,7 @@ import threading
 from pathlib import Path
 
 from npd.config import AppConfig
-from npd.paths import expand_data_dir, expand_public_url, public_url
+from npd.paths import expand_data_dir, expand_public_url
 from npd.proxy import serve
 from npd.runner import Runner
 from npd.secrets import missing_secrets, read_env_file
@@ -40,9 +40,9 @@ def resolve_env(
     data_dir.mkdir(exist_ok=True)
     env = dict(os.environ)
     route = config.nginx.path if prefix and config.nginx else ""
-    url = public_url(route, site=f"http://localhost:{port}")
+    site = f"http://localhost:{port}"
     for key, value in config.env.items():
-        env[key] = expand_public_url(expand_data_dir(value, data_dir), url)
+        env[key] = expand_public_url(expand_data_dir(value, data_dir), route, site)
     env.update({name: dotenv[name] for name in config.secrets})
     # Safe to set PORT last and unconditionally: config.py reserves PORT and
     # PATH, so neither [env] nor [secrets] can contain them.

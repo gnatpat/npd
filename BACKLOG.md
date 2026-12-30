@@ -34,10 +34,6 @@ Rough, unordered-within-sections. Found while migrating natpat.net onto npd
   uv and Pythons system-wide (`/usr/local`, `UV_PYTHON_INSTALL_DIR`) so there
   is nothing in `/home` to expose. Check what each app writes besides its
   clone (pokemon's `collection.db` is in the clone, so that part is fine).
-- **A settings file** (`~/.config/npd/config.toml` or similar). The settings about
-  a person rather than a machine (GitHub user, site address, server, host key) are
-  hardcoded defaults in a public repo, and environment variables set in a shell do
-  not reach a deploy on push or the backup timers.
 - **An app starter kit, separate from npd.** A small package for the code apps
   share (password gate, MCP token check, hiding tokens in logs, page headers), then
   a template on top of `npd init` for the rest. Today that code is copied: the

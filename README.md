@@ -70,7 +70,7 @@ Requires Python 3.11+ (for `tomllib`). No runtime dependencies.
 $ uv tool install git+ssh://git@github.com/gnatpat/npd
 ```
 
-Then, once per server:
+Then write your [settings file](#configuration), and once per server:
 
 1. Create the directories `npd` writes to, owned by the user your apps run as:
 
@@ -134,8 +134,8 @@ It never commits, pushes or installs. If the first push gets to the server befor
 `npd install` has run, that one deploy fails, and the next one works.
 
 It needs [`gh`](https://cli.github.com), logged in, and the deploy key from
-[Deploy on push](#deploy-on-push). `NPD_GITHUB_USER`, `NPD_SERVER`, `NPD_HOST_KEY`
-and `NPD_DEPLOY_KEY_FILE` say whose account, which server and which key.
+[Deploy on push](#deploy-on-push). `github_user`, `server`, `host_key` and
+`deploy_key_file` in your [settings](#configuration) say whose account, which server and which key.
 
 ## `npd.toml`
 
@@ -208,7 +208,7 @@ the address is not typed out again in every app:
 APP_URL = "$NPD_PUBLIC_URL/"      # https://example.com/pokemon/
 ```
 
-It is the site's address (`NPD_SITE_URL`) followed by the `[nginx]` path, with no
+It is the site's address (`site_url` in the [settings](#configuration)) followed by the `[nginx]` path, with no
 slash on the end, so write the one you need. Under `npd dev` it is
 `http://localhost:<port>`, plus the path with `--prefix`. It is only filled in
 where you write it: an app that wants it as a variable names one, as above.
@@ -578,7 +578,7 @@ folder, and deletes nothing unless you type `yes`. It never touches the
 off-box restic repositories; those are only ever pruned by retention. Delete
 them from the storage provider yourself if you want them gone.
 
-A bare name resolves to `git@github.com:<NPD_GITHUB_USER>/<name>.git`. Full
+A bare name resolves to `git@github.com:<github_user>/<name>.git`. Full
 git URLs work too.
 
 ### `npd dev`
@@ -712,31 +712,49 @@ with "command not found".
 
 ## Configuration
 
-Defaults assume you are running `npd` as the user that owns the apps. Every
-one can be overridden:
+npd's own settings go in `~/.config/npd/config.toml`, on each machine you run it
+on:
 
-| Variable | Default |
+```toml
+github_user = "me"
+site_url = "https://example.com"
+# Only for `npd init`, so only on your laptop:
+server = "me@example.com"
+host_key = "example.com ssh-ed25519 AAAA…"
+```
+
+These four have no default, and a command that needs one says so. The server needs
+the first two: `github_user` to install an app by its bare name, and `site_url`
+for `$NPD_PUBLIC_URL`. The rest are only for unusual setups; their defaults assume
+you run `npd` as the user that owns the apps.
+
+An environment variable, `NPD_` and the name in capitals (`NPD_SITE_URL`), wins
+over the file. Prefer the file: a variable set in your shell does not reach a
+deploy on push or the backup timers. An unknown name in the file is an error.
+
+| Setting | Default |
 |---|---|
-| `NPD_USER` | the user running `npd` |
-| `NPD_UNIT_PATH` | `~/.local/bin:/usr/local/bin:/usr/bin:/bin` |
-| `NPD_GITHUB_USER` | — set this to your own account |
-| `NPD_SITE_URL` | — set this to your own site, e.g. `https://example.com` |
-| `NPD_SERVER` | — set this to your own server, e.g. `me@example.com` |
-| `NPD_HOST_KEY` | — your server's, as in [Deploy on push](#deploy-on-push) |
-| `NPD_DEPLOY_KEY_FILE` | `~/.ssh/npd_deploy` |
-| `NPD_SYSTEMCTL` | `/usr/bin/systemctl` |
-| `NPD_PORT_RANGE_START` / `_END` | `8200` / `8300` (exclusive) |
-| `NPD_ETC_ENV_DIR` | `/etc/npd/env` |
-| `NPD_ETC_SYSTEMD_DIR` | `/etc/npd/systemd` |
-| `NPD_NGINX_SNIPPET_DIR` | `/etc/nginx/npd.d` |
-| `NPD_STATIC_DIR` | `/var/www/npd` |
-| `NPD_BUILD_TIMEOUT` | `600` seconds per build step |
-| `NPD_DATA_ROOT` | `~/app-data` (each app's folder is `<root>/<app>`) |
-| `NPD_COMMAND` | `~/.local/bin/npd` — what the backup timer runs |
-| `NPD_ETC_BACKUP_UNIT_DIR` | `/etc/npd/systemd/backup` (under `NPD_ETC_SYSTEMD_DIR`) |
-| `NPD_BACKUP_ENV_FILE` | `/etc/npd/backup.env` |
-| `NPD_BACKUP_STATE_DIR` | `~/.local/state/npd/backup` |
-| `NPD_BACKUP_WARN_AFTER_HOURS` | `48` |
+| `github_user` | — whose account a bare app name means |
+| `site_url` | — where nginx serves the apps, e.g. `https://example.com` |
+| `server` | — where a pushed app deploys to, e.g. `me@example.com` |
+| `host_key` | — the server's, as in [Deploy on push](#deploy-on-push) |
+| `deploy_key_file` | `~/.ssh/npd_deploy` |
+| `user` | the user running `npd` |
+| `unit_path` | `~/.local/bin:/usr/local/bin:/usr/bin:/bin` |
+| `systemctl` | `/usr/bin/systemctl` |
+| `port_range_start` | `8200` |
+| `port_range_end` | `8300` (exclusive) |
+| `etc_env_dir` | `/etc/npd/env` |
+| `etc_systemd_dir` | `/etc/npd/systemd` |
+| `nginx_snippet_dir` | `/etc/nginx/npd.d` |
+| `static_dir` | `/var/www/npd` |
+| `build_timeout` | `600` seconds per build step |
+| `data_root` | `~/app-data` (each app's folder is `<root>/<app>`) |
+| `command` | `~/.local/bin/npd` — what the backup timer runs |
+| `etc_backup_unit_dir` | `/etc/npd/systemd/backup` (under `etc_systemd_dir`) |
+| `backup_env_file` | `/etc/npd/backup.env` |
+| `backup_state_dir` | `~/.local/state/npd/backup` |
+| `backup_warn_after_hours` | `48` |
 
 `--root <dir>` relocates the entire layout under one directory, which is how
 the tests run and a convenient way to see what `npd` would do without letting

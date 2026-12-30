@@ -292,3 +292,14 @@ def test_the_public_url_is_not_added_to_a_unit_that_does_not_use_it():
     )
     out = render_systemd_unit(config, 8200, Paths.under(Path("/srv/test")))
     assert "PUBLIC_URL" not in out
+
+
+def test_only_an_app_that_uses_the_public_url_needs_the_site_address(monkeypatch):
+    # Otherwise one missing setting would stop every app from deploying.
+    monkeypatch.setattr("npd.settings.SITE_URL", None)
+    plain = '[service]\nstart = "run"\n[nginx]\npath = "/docs/"\n'
+    paths = Paths.under(Path("/srv/test"))
+    render_systemd_unit(parse_config(plain, repo_name="docs"), 8200, paths)
+    uses = parse_config(plain + '[env]\nLINK = "$NPD_PUBLIC_URL/"\n', repo_name="docs")
+    with pytest.raises(ValueError, match="site_url"):
+        render_systemd_unit(uses, 8200, paths)

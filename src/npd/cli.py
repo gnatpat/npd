@@ -5,7 +5,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from npd import commands
+from npd import commands, settings
 import npd.backup as backup_module
 import npd.restore as restore_module
 from npd.backup import run_backup, write_status
@@ -170,6 +170,8 @@ _LOCKED_COMMANDS = ("install", "update", "remove", "secret")
 
 def _run(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if settings.FILE_ERROR:
+        raise settings.SettingsError(settings.FILE_ERROR)
     paths = Paths.under(args.root) if args.root else Paths.default()
     # A restore stops and restarts the app; one --to somewhere else touches
     # nothing a deploy does.

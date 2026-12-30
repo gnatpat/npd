@@ -146,3 +146,10 @@ def test_pull_refuses_to_touch_a_dirty_tree(tmp_path):
     with pytest.raises(DirtyRepo):
         pull_ff_only(dest, runner=RUNNER)
     assert (dest / "README.md").read_text() == "local edit\n"
+
+
+def test_a_bare_name_needs_to_know_whose_account(monkeypatch):
+    monkeypatch.setattr("npd.settings.GITHUB_USER", None)
+    with pytest.raises(ValueError, match="github_user"):
+        repo_url("garden")
+    assert repo_url("git@github.com:a/b.git") == "git@github.com:a/b.git"

@@ -53,12 +53,12 @@ def missing_secrets(declared: Iterable[str], existing: dict[str, str]) -> list[s
     return [name for name in sorted(declared) if name not in existing]
 
 
-def shown(secret: SecretConfig, value: str, public_url: str) -> str | None:
+def shown(secret: SecretConfig, value: str, route: str) -> str | None:
     """What to print for this secret, or None if it is never printed: a value
     someone typed in stays hidden unless npd.toml says how to show it."""
     if secret.show is not None:
         # Once the address is in, config.py allows only the secret's own
         # variable, matched whole. The value goes in last, so it is never
         # itself expanded.
-        return VARIABLE.sub(lambda _: value, expand_public_url(secret.show, public_url))
+        return VARIABLE.sub(lambda _: value, expand_public_url(secret.show, route))
     return value if secret.command is not None else None

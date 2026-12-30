@@ -20,10 +20,11 @@ def expand_data_dir(value: str, data_dir: Path) -> str:
     return _DATA_DIR_VARIABLE.sub(lambda _: str(data_dir), value)
 
 
-def expand_public_url(value: str, url: str) -> str:
+def expand_public_url(value: str, route: str, site: str | None = None) -> str:
     """Fill in $NPD_PUBLIC_URL (or ${NPD_PUBLIC_URL}) in an [env] value or a
-    secret's `show`."""
-    return _PUBLIC_URL_VARIABLE.sub(lambda _: url, value)
+    secret's `show`, for an app served at `route`. The address is worked out only
+    if the value uses it, so other apps do not need the site to be set."""
+    return _PUBLIC_URL_VARIABLE.sub(lambda _: public_url(route, site), value)
 
 
 def uses_public_url(value: str) -> bool:
@@ -33,7 +34,9 @@ def uses_public_url(value: str) -> bool:
 def public_url(route: str, site: str | None = None) -> str:
     """The address of an app served at `route`. Never ends in a slash: the
     value is written before one, as in "$NPD_PUBLIC_URL/mcp"."""
-    return (site or settings.SITE_URL).rstrip("/") + route.rstrip("/")
+    if site is None:
+        site = settings.required("SITE_URL")
+    return site.rstrip("/") + route.rstrip("/")
 
 
 def app_name_error(name: str, what: str = "app name") -> str | None:

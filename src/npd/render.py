@@ -14,7 +14,6 @@ from npd.paths import (
     Paths,
     expand_data_dir,
     expand_public_url,
-    public_url,
 )
 
 
@@ -162,10 +161,10 @@ def render_systemd_unit(
     # address: config.py refuses it. It is never a variable of its own, since
     # adding one to every unit would restart every app.
     data_dir = paths.data_dir(config.name)
-    url = public_url(config.nginx.path) if config.nginx else ""
+    route = config.nginx.path if config.nginx else ""
 
     def expand(value: str) -> str:
-        return expand_public_url(expand_data_dir(value, data_dir), url)
+        return expand_public_url(expand_data_dir(value, data_dir), route)
 
     env_lines = "".join(
         f'Environment="{key}={_escape_unit_percent(expand(config.env[key]))}"\n'
