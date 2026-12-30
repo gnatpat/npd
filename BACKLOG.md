@@ -34,10 +34,10 @@ Rough, unordered-within-sections. Found while migrating natpat.net onto npd
   uv and Pythons system-wide (`/usr/local`, `UV_PYTHON_INSTALL_DIR`) so there
   is nothing in `/home` to expose. Check what each app writes besides its
   clone (pokemon's `collection.db` is in the clone, so that part is fine).
-- **An app starter kit, separate from npd.** A small package for the code apps
-  share (password gate, MCP token check, hiding tokens in logs, page headers), then
-  a template on top of `npd init` for the rest. Today that code is copied: the
-  log filter has four versions across five apps.
+- **An app template on top of `npd init`.** The code apps share (password gate,
+  MCP token check, page headers) is in https://github.com/gnatpat/natpat-kit. What
+  each app goes on to edit (page, database, tools, tests, `api.js`) is still copied
+  by hand. coach, fiction and crochet have yet to move to the kit.
 - **`[dev.env]` overrides.** Blog's dev start is
   `env INSTANCE_PATH=$PWD/instance uv run flask ...` only because `[env]`
   can't differ between production and dev.
