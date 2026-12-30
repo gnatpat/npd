@@ -73,6 +73,8 @@ def render_nginx_snippet(config: AppConfig, port: int | None, paths: Paths) -> s
         lines.append(f"location = {bare} {{ return 301 {path}; }}")
 
     lines.append(f"location {path} {{")
+    if not config.nginx.access_log:
+        lines.append("    access_log off;")
     if config.is_static:
         lines += _static_location_lines(config, paths)
     else:

@@ -94,3 +94,26 @@ def test_a_root_static_app_serves_the_published_directory():
     assert "location / {" in out
     assert "alias /srv/test/var/www/npd/site/;" in out
     assert "try_files $uri $uri/ =404;" in out
+
+
+def test_access_log_false_turns_off_the_request_log_for_a_service():
+    toml = '[service]\nstart = "run"\n[nginx]\npath = "/docs/"\n'
+    assert render(toml + "access_log = false\n") == render(toml).replace(
+        "location /docs/ {\n", "location /docs/ {\n    access_log off;\n"
+    )
+
+
+def test_access_log_false_turns_off_the_request_log_for_a_static_app():
+    toml = (
+        '[app]\ntype = "static"\n[build]\nsteps = []\noutput = "static"\n'
+        '[nginx]\npath = "/boggle/"\n'
+    )
+    assert render(toml + "access_log = false\n", port=None) == render(toml, port=None).replace(
+        "location /boggle/ {\n", "location /boggle/ {\n    access_log off;\n"
+    )
+
+
+def test_the_request_log_is_left_alone_unless_turned_off():
+    toml = '[service]\nstart = "run"\n[nginx]\npath = "/docs/"\n'
+    assert "access_log" not in render(toml)
+    assert render(toml + "access_log = true\n") == render(toml)

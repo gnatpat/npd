@@ -716,3 +716,13 @@ def test_a_secrets_command_may_contain_quotes():
 def test_a_secret_table_that_cannot_work_is_rejected(entry, why):
     with pytest.raises(ConfigError, match=why):
         secret(entry)
+
+
+@pytest.mark.parametrize("value", ['"off"', '"false"', "0"])
+def test_nginx_access_log_must_be_true_or_false(value):
+    # Read as truthy, "off" would leave on the log someone meant to turn off.
+    with pytest.raises(ConfigError, match="access_log must be true or false"):
+        parse_config(
+            f'[service]\nstart = "run"\n[nginx]\npath = "/x/"\naccess_log = {value}\n',
+            repo_name="x",
+        )

@@ -131,6 +131,7 @@ sandbox = false             # optional; see "Sandboxing" below
 path = "/pokemon/"
 strip_prefix = true         # see below — this one matters
 client_max_body_size = "10m"
+access_log = false          # optional; see "Secrets in URLs" below
 
 [backup]                    # omit if there is nothing to back up; see "Backups"
 paths = ["$NPD_DATA_DIR"]              # files or folders, copied as they are
@@ -214,6 +215,17 @@ only on a terminal, so a deploy on push never puts it in the CI log.
 
 Locally, `npd dev` reads the same names from a gitignored `.env` in the repo
 root and tells you which are missing before it starts anything.
+
+### Secrets in URLs
+
+nginx writes the full URL of every request to its access log, so an app that
+takes a token in the URL (`/docs/mcp/<token>`) has it stored there.
+`access_log = false` under `[nginx]` stops nginx logging requests to that app.
+The app's own output, in `npd logs`, is not affected: hide the token there too.
+
+It does not cover nginx's error log, which still records the URL of a request
+that failed because the app could not be reached. Where the client can send the
+token in a header instead, prefer that.
 
 ### Serving the site root
 

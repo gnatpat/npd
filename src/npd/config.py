@@ -76,7 +76,7 @@ _KNOWN_KEYS: dict[str, tuple[str, ...] | None] = {
     "app": ("name", "type"),
     "build": ("steps", "workdir", "output"),
     "service": ("start", "workdir", "health_path", "port", "sandbox"),
-    "nginx": ("path", "strip_prefix", "client_max_body_size"),
+    "nginx": ("path", "strip_prefix", "client_max_body_size", "access_log"),
     "dev": ("start",),
     "check": ("steps", "workdir", "tools"),
     "backup": ("paths", "sqlite"),
@@ -179,6 +179,7 @@ class NginxConfig:
     path: str
     strip_prefix: bool = True
     client_max_body_size: str | None = None
+    access_log: bool = True
 
 
 @dataclass(frozen=True)
@@ -467,8 +468,15 @@ def _parse_nginx(raw: dict[str, Any] | None, app_type: str) -> NginxConfig | Non
             f"nginx.client_max_body_size {size_str!r} is invalid; it must be digits "
             "optionally followed by a single k, m, or g (e.g. '10m')"
         )
+    access_log = raw.get("access_log", True)
+    if not isinstance(access_log, bool):
+        raise ConfigError(
+            f"nginx.access_log must be true or false, got {access_log!r}; anything else "
+            "could leave on a log you meant to turn off"
+        )
     return NginxConfig(
         path=path,
         strip_prefix=bool(raw.get("strip_prefix", True)),
         client_max_body_size=size_str,
+        access_log=access_log,
     )
