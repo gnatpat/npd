@@ -37,7 +37,7 @@ Rough, unordered-within-sections. Found while migrating natpat.net onto npd
 - **An app template on top of `npd init`.** The code apps share (password gate,
   MCP token check, page headers) is in https://github.com/gnatpat/natpat-kit. What
   each app goes on to edit (page, database, tools, tests, `api.js`) is still copied
-  by hand. coach, fiction and crochet have yet to move to the kit.
+  by hand. coach and fiction have yet to move to the kit.
 - **`[dev.env]` overrides.** Blog's dev start is
   `env INSTANCE_PATH=$PWD/instance uv run flask ...` only because `[env]`
   can't differ between production and dev.
