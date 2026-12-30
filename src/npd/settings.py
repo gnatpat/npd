@@ -29,6 +29,8 @@ SERVICE_USER = os.environ.get("NPD_USER") or getpass.getuser()
 UNIT_PATH = os.environ.get("NPD_UNIT_PATH") or f"{Path.home()}/.local/bin:/usr/local/bin:/usr/bin:/bin"
 
 GITHUB_USER = os.environ.get("NPD_GITHUB_USER", "gnatpat")
+# Where the server's nginx answers; $NPD_PUBLIC_URL is this plus the app's path.
+SITE_URL = os.environ.get("NPD_SITE_URL") or "https://natpat.net"
 SYSTEMCTL = os.environ.get("NPD_SYSTEMCTL", "/usr/bin/systemctl")
 PORT_RANGE_START = int(os.environ.get("NPD_PORT_RANGE_START", "8200"))
 PORT_RANGE_END = int(os.environ.get("NPD_PORT_RANGE_END", "8300"))  # exclusive

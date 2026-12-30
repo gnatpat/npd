@@ -4,12 +4,12 @@ import tomllib
 from dataclasses import dataclass, field
 from typing import Any
 
-from npd.paths import app_name_error
+from npd.paths import app_name_error, expand_public_url, uses_public_url
 
 VALID_TYPES = ("service", "static")
 NGINX_PATH_PATTERN = re.compile(r"^[A-Za-z0-9/_.~-]+$")
 BODY_SIZE_PATTERN = re.compile(r"^\d+[kKmMgG]?$")
-RESERVED_ENV_KEYS = ("PORT", "PATH", "NPD_DATA_DIR")
+RESERVED_ENV_KEYS = ("PORT", "PATH", "NPD_DATA_DIR", "NPD_PUBLIC_URL")
 MIN_UNPRIVILEGED_PORT = 1024
 MAX_PORT = 65535
 
@@ -32,22 +32,24 @@ def _has_invalid_chars(value: str) -> str | None:
 
 
 def _check_reserved_names(env: dict[str, str], secrets: dict[str, Any]) -> None:
-    """Reject PORT, PATH and NPD_DATA_DIR in either [env] or [secrets]: PORT is assigned by
+    """Reject the names npd gives a meaning to in either [env] or [secrets]: PORT is assigned by
     npd and PATH is set explicitly in the generated unit, so an app
     declaring either would silently fight the generated values."""
     for key in env:
         if key in RESERVED_ENV_KEYS:
             raise ConfigError(
                 f"{key!r} may not be set in [env]; PORT is assigned by npd, "
-                "PATH is set explicitly in the generated unit, and NPD_DATA_DIR is the "
-                "app's data folder, which npd creates and backs up"
+                "PATH is set explicitly in the generated unit, NPD_DATA_DIR is the "
+                "app's data folder, which npd creates and backs up, and "
+                "NPD_PUBLIC_URL is the app's address, which npd works out"
             )
     for key in secrets:
         if key in RESERVED_ENV_KEYS:
             raise ConfigError(
                 f"{key!r} may not be set in [secrets]; PORT is assigned by npd, "
-                "PATH is set explicitly in the generated unit, and NPD_DATA_DIR is the "
-                "app's data folder, which npd creates and backs up"
+                "PATH is set explicitly in the generated unit, NPD_DATA_DIR is the "
+                "app's data folder, which npd creates and backs up, and "
+                "NPD_PUBLIC_URL is the app's address, which npd works out"
             )
 
 
@@ -245,6 +247,8 @@ def parse_config(text: str, *, repo_name: str) -> AppConfig:
 
     build = _parse_build(_table(raw, "build"))
     nginx = _parse_nginx(_table(raw, "nginx"), app_type)
+    if nginx is None:
+        _check_public_url_unused(env, secrets)
 
     if app_type == "static":
         if "service" in raw:
@@ -286,6 +290,17 @@ def parse_config(text: str, *, repo_name: str) -> AppConfig:
     )
 
 
+def _check_public_url_unused(env: dict[str, str], secrets: dict[str, SecretConfig]) -> None:
+    values = {f"env.{k}": v for k, v in env.items()}
+    values |= {f"secrets.{k}.show": s.show for k, s in secrets.items() if s.show}
+    for where, value in values.items():
+        if uses_public_url(value):
+            raise ConfigError(
+                f"{where} uses $NPD_PUBLIC_URL, but there is no [nginx] section: "
+                "without a public route the app has no public address"
+            )
+
+
 _SECRET_KEYS = ("description", "command", "show")
 VARIABLE = re.compile(r"\$([A-Za-z_][A-Za-z0-9_]*)")
 
@@ -320,11 +335,12 @@ def _parse_secret(name: str, value: Any) -> SecretConfig:
 
     show = fields.get("show")
     if show is not None:
-        names = VARIABLE.findall(show)
-        if set(names) - {name} or "$" in VARIABLE.sub("", show):
+        rest = expand_public_url(show, "")
+        names = VARIABLE.findall(rest)
+        if set(names) - {name} or "$" in VARIABLE.sub("", rest):
             raise ConfigError(
-                f"{where}.show may use only ${name}: npd fills in nothing else, so any "
-                "other $ would be printed as it is"
+                f"{where}.show may use only ${name} and $NPD_PUBLIC_URL: npd fills in "
+                "nothing else, so any other $ would be printed as it is"
             )
         if name not in names:
             raise ConfigError(

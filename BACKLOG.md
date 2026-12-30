@@ -34,9 +34,13 @@ Rough, unordered-within-sections. Found while migrating natpat.net onto npd
   uv and Pythons system-wide (`/usr/local`, `UV_PYTHON_INSTALL_DIR`) so there
   is nothing in `/home` to expose. Check what each app writes besides its
   clone (pokemon's `collection.db` is in the clone, so that part is fine).
-- **Automate per-app deploy setup** once it has been done by hand a few times:
-  something that writes `.github/workflows/deploy.yml` and runs
-  `gh secret set NPD_DEPLOY_KEY`, so a new repo is one command.
+- **Automate per-app deploy setup.** Something that writes
+  `.github/workflows/deploy.yml` and runs `gh secret set NPD_DEPLOY_KEY`, so a
+  new repo is one command. Worth doing now: 14 of 16 repos have the workflow,
+  and five apps were started in December 2026 alone. The files for coach, docs,
+  marginalia, instapaper and cronometer are identical apart from the app's name
+  (run `uv run pytest -q`, then call npd's reusable workflow); the others are
+  variations on it, such as no test job.
 - **`[dev.env]` overrides.** Blog's dev start is
   `env INSTANCE_PATH=$PWD/instance uv run flask ...` only because `[env]`
   can't differ between production and dev.

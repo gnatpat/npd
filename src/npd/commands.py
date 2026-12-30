@@ -16,7 +16,14 @@ from npd.build import run_step
 from npd.config import RESERVED_ENV_KEYS, AppConfig, ConfigError, parse_config
 from npd.gitrepo import clone, head_commit, pull_ff_only, remote_url, repo_url
 from npd.health import wait_healthy
-from npd.paths import ARTIFACT_KINDS, BACKUP_SERVICE, BACKUP_TIMER, ArtifactKind, Paths
+from npd.paths import (
+    ARTIFACT_KINDS,
+    BACKUP_SERVICE,
+    BACKUP_TIMER,
+    ArtifactKind,
+    Paths,
+    public_url,
+)
 from npd.ports import allocate_port, ports_in_use
 from npd.reconcile import (
     Change,
@@ -207,6 +214,12 @@ def _collect_secrets(
     return absent
 
 
+def _shown(config: AppConfig, name: str, value: str) -> str | None:
+    # With no route nothing uses the address: config.py refuses it.
+    url = public_url(config.nginx.path) if config.nginx else ""
+    return shown(config.secrets[name], value, url)
+
+
 def _show_fresh(config: AppConfig, names: list[str], *, paths: Paths) -> None:
     """Print the secrets that were just set, for whoever is at the terminal.
     Without one the output is probably a CI log, which must never hold them."""
@@ -214,7 +227,7 @@ def _show_fresh(config: AppConfig, names: list[str], *, paths: Paths) -> None:
         return
     values = read_env_file(paths.env_file(config.name))
     for name in names:
-        line = shown(config.secrets[name], values[name]) if values[name] else None
+        line = _shown(config, name, values[name]) if values[name] else None
         if line is not None:
             print(f"{config.name}: {name}: {line}", flush=True)
 
@@ -688,7 +701,7 @@ def set_secret(
         )
     if secret in RESERVED_ENV_KEYS:
         raise ValueError(
-            f"{secret} is set by npd in the generated unit and cannot be a secret"
+            f"{secret} is a name npd itself gives a value to, so it cannot be a secret"
         )
 
     value = prompt(secret, f"value for {name}")
@@ -738,7 +751,7 @@ def show_secrets(name: str, *, paths: Paths, runner: Runner) -> int:
         if key not in values:
             print(f"{name}: {key} has no value yet; the next `npd update {name}` sets it")
             continue
-        line = shown(config.secrets[key], values[key])
+        line = _shown(config, key, values[key])
         if line is None:
             print(f"{name}: {key} is hidden; its [secrets] entry has no `show`")
         elif not values[key]:

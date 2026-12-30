@@ -726,3 +726,43 @@ def test_nginx_access_log_must_be_true_or_false(value):
             f'[service]\nstart = "run"\n[nginx]\npath = "/x/"\naccess_log = {value}\n',
             repo_name="x",
         )
+
+
+@pytest.mark.parametrize(
+    "table",
+    [
+        '[env]\nLINK = "$NPD_PUBLIC_URL/"\n',
+        '[env]\nLINK = "${NPD_PUBLIC_URL}/"\n',
+        '[secrets]\nKEY = { description = "d", show = "$NPD_PUBLIC_URL/$KEY" }\n',
+    ],
+)
+def test_the_public_url_needs_a_public_route(table):
+    with pytest.raises(ConfigError, match=r"NPD_PUBLIC_URL.*\[nginx\]"):
+        parse_config('[service]\nstart = "run"\n' + table, repo_name="x")
+
+
+@pytest.mark.parametrize("table", ["env", "secrets"])
+def test_the_public_url_cannot_be_set_by_the_app(table):
+    with pytest.raises(ConfigError, match="NPD_PUBLIC_URL"):
+        parse_config(
+            f'[service]\nstart = "run"\n[{table}]\nNPD_PUBLIC_URL = "x"\n', repo_name="x"
+        )
+
+
+@pytest.mark.parametrize("show", ["$NPD_PUBLIC_URL/$KEY", "${NPD_PUBLIC_URL}/$KEY"])
+def test_a_shown_secret_may_use_the_public_url(show):
+    c = parse_config(
+        '[service]\nstart = "run"\n[nginx]\npath = "/x/"\n'
+        f'[secrets]\nKEY = {{ description = "d", show = "{show}" }}\n',
+        repo_name="x",
+    )
+    assert c.secrets["KEY"].show == show
+
+
+def test_a_shown_secret_must_still_contain_its_value_beside_the_public_url():
+    with pytest.raises(ConfigError, match=r"must contain \$KEY"):
+        parse_config(
+            '[service]\nstart = "run"\n[nginx]\npath = "/x/"\n'
+            '[secrets]\nKEY = { description = "d", show = "$NPD_PUBLIC_URL/" }\n',
+            repo_name="x",
+        )

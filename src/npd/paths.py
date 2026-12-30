@@ -9,13 +9,31 @@ MANAGED_HEADER = "# Managed by npd — edits will be overwritten"
 _SAFE_NAME_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
 
 _DATA_DIR_VARIABLE = re.compile(r"\$(?:NPD_DATA_DIR(?![A-Za-z0-9_])|\{NPD_DATA_DIR\})")
+_PUBLIC_URL_VARIABLE = re.compile(r"\$(?:NPD_PUBLIC_URL(?![A-Za-z0-9_])|\{NPD_PUBLIC_URL\})")
 
 
 def expand_data_dir(value: str, data_dir: Path) -> str:
-    """Fill in $NPD_DATA_DIR (or ${NPD_DATA_DIR}) in an npd.toml value. The
-    only variable npd expands: every other `$` is the app's own. Shared by
-    [env] and [backup], so both always mean the same folder."""
+    """Fill in $NPD_DATA_DIR (or ${NPD_DATA_DIR}) in an npd.toml value. This
+    and $NPD_PUBLIC_URL are the only variables npd expands: every other `$` is
+    the app's own. Shared by [env] and [backup], so both always mean the same
+    folder."""
     return _DATA_DIR_VARIABLE.sub(lambda _: str(data_dir), value)
+
+
+def expand_public_url(value: str, url: str) -> str:
+    """Fill in $NPD_PUBLIC_URL (or ${NPD_PUBLIC_URL}) in an [env] value or a
+    secret's `show`."""
+    return _PUBLIC_URL_VARIABLE.sub(lambda _: url, value)
+
+
+def uses_public_url(value: str) -> bool:
+    return _PUBLIC_URL_VARIABLE.search(value) is not None
+
+
+def public_url(route: str, site: str | None = None) -> str:
+    """The address of an app served at `route`. Never ends in a slash: the
+    value is written before one, as in "$NPD_PUBLIC_URL/mcp"."""
+    return (site or settings.SITE_URL).rstrip("/") + route.rstrip("/")
 
 
 def app_name_error(name: str, what: str = "app name") -> str | None:

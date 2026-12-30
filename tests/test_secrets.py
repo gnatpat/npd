@@ -103,18 +103,18 @@ def test_tightens_permissions_on_existing_world_readable_file(tmp_path):
 def test_a_shown_secret_replaces_only_its_own_whole_name():
     one = SecretConfig("d", show="https://x/mcp/$MCP_TOKEN")
     two = SecretConfig("d", show="https://x/mcp/$MCP_TOKEN_2")
-    assert shown(one, "aaa") == "https://x/mcp/aaa"
-    assert shown(two, "bbb") == "https://x/mcp/bbb"
+    assert shown(one, "aaa", "https://x") == "https://x/mcp/aaa"
+    assert shown(two, "bbb", "https://x") == "https://x/mcp/bbb"
 
 
 def test_a_generated_secret_without_show_is_its_value():
-    assert shown(SecretConfig("d", command="make-key"), "v") == "v"
+    assert shown(SecretConfig("d", command="make-key"), "v", "https://x") == "v"
 
 
 def test_a_prompted_secret_without_show_is_hidden():
-    assert shown(SecretConfig("d"), "hunter2") is None
+    assert shown(SecretConfig("d"), "hunter2", "https://x") is None
 
 
 def test_a_value_with_backslashes_is_shown_exactly():
     # A regex replacement string would read \\1 as a group reference.
-    assert shown(SecretConfig("d", show="<$KEY>"), r"a\1$KEY") == r"<a\1$KEY>"
+    assert shown(SecretConfig("d", show="<$KEY>"), r"a\1$KEY", "https://x") == r"<a\1$KEY>"

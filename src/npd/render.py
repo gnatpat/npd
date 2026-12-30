@@ -13,6 +13,8 @@ from npd.paths import (
     ArtifactKind,
     Paths,
     expand_data_dir,
+    expand_public_url,
+    public_url,
 )
 
 
@@ -155,11 +157,18 @@ def render_systemd_unit(
 
     commit_line = f'Environment="NPD_COMMIT={commit}"\n' if commit else ""
 
-    # systemd does not expand variables in Environment=, so $NPD_DATA_DIR is
-    # filled in here.
+    # systemd does not expand variables in Environment=, so $NPD_DATA_DIR and
+    # $NPD_PUBLIC_URL are filled in here. With no route nothing uses the
+    # address: config.py refuses it. It is never a variable of its own, since
+    # adding one to every unit would restart every app.
     data_dir = paths.data_dir(config.name)
+    url = public_url(config.nginx.path) if config.nginx else ""
+
+    def expand(value: str) -> str:
+        return expand_public_url(expand_data_dir(value, data_dir), url)
+
     env_lines = "".join(
-        f'Environment="{key}={_escape_unit_percent(expand_data_dir(config.env[key], data_dir))}"\n'
+        f'Environment="{key}={_escape_unit_percent(expand(config.env[key]))}"\n'
         for key in sorted(config.env)
     )
     env_file_line = (

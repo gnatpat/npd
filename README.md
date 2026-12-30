@@ -155,7 +155,7 @@ LOG_LEVEL = "info"
 [secrets]                   # names and descriptions only, never values
 API_TOKEN = "token for the upload endpoint"
 # or let npd make the value, and say what to print once it has one:
-MCP_TOKEN = { description = "connector token", command = "openssl rand -hex 32", show = "https://example.com/pokemon/mcp/$MCP_TOKEN" }
+MCP_TOKEN = { description = "connector token", command = "openssl rand -hex 32", show = "$NPD_PUBLIC_URL/mcp/$MCP_TOKEN" }
 ```
 
 An absent section means "do not do that": no `[build]`, no build step; no
@@ -167,6 +167,23 @@ unless you pin it, reads it back out of the generated unit, and never hands
 the same port to two apps. `NPD_DATA_DIR` is always present too (see
 [Data folders](#data-folders)); like `PORT` and `PATH`, it cannot be set in
 `[env]` or `[secrets]`.
+
+### The app's public address
+
+`$NPD_PUBLIC_URL` is filled in inside `[env]` values and a secret's `show`, so
+the address is not typed out again in every app:
+
+```toml
+[env]
+APP_URL = "$NPD_PUBLIC_URL/"      # https://example.com/pokemon/
+```
+
+It is the site's address (`NPD_SITE_URL`) followed by the `[nginx]` path, with no
+slash on the end, so write the one you need. Under `npd dev` it is
+`http://localhost:<port>`, plus the path with `--prefix`. It is only filled in
+where you write it: an app that wants it as a variable names one, as above.
+Using it without an `[nginx]` section is an error, since the app then has no
+public address.
 
 ### `strip_prefix`
 
@@ -204,7 +221,8 @@ An entry can be a table instead of a description:
   the secret has no value yet, so later deploys never change it. It runs in the
   clone like a build step (split into words, no shell) and must print one line.
   If it fails, nothing is stored or deployed.
-- **`show`** is what to print for the secret, with its own `$NAME` filled in:
+- **`show`** is what to print for the secret, with its own `$NAME` and
+  [`$NPD_PUBLIC_URL`](#the-apps-public-address) filled in:
   usually the finished link to paste somewhere. It works for a value you type
   in, too. A secret with a `command` and no `show` prints as its bare value; one
   with neither is never printed. Each line starts with the secret's name.
@@ -292,8 +310,8 @@ re-clone it.
   DATABASE = "$NPD_DATA_DIR/app.db"
   ```
 
-  It is the only variable expanded there (`${NPD_DATA_DIR}` works too); any
-  other `$` is passed on as written. Under `npd dev` it is `.npd-data/`. The
+  That and `$NPD_PUBLIC_URL` are the only variables expanded there
+  (`${NPD_DATA_DIR}` works too); any other `$` is passed on as written. Under `npd dev` it is `.npd-data/`. The
   server's `npd` has to be new enough to know this **before** an app relying
   on it is deployed: an older one passes the text through unexpanded.
 
@@ -670,6 +688,7 @@ one can be overridden:
 | `NPD_USER` | the user running `npd` |
 | `NPD_UNIT_PATH` | `~/.local/bin:/usr/local/bin:/usr/bin:/bin` |
 | `NPD_GITHUB_USER` | — set this to your own account |
+| `NPD_SITE_URL` | — set this to your own site, e.g. `https://example.com` |
 | `NPD_SYSTEMCTL` | `/usr/bin/systemctl` |
 | `NPD_PORT_RANGE_START` / `_END` | `8200` / `8300` (exclusive) |
 | `NPD_ETC_ENV_DIR` | `/etc/npd/env` |

@@ -258,3 +258,37 @@ def test_a_percent_in_the_data_root_is_escaped_in_an_env_value():
     config = parse_config(DATA_IN_ENV, repo_name="pokemon")
     out = render_systemd_unit(config, 8151, Paths.under(Path("/srv/50%")))
     assert 'Environment="DB=/srv/50%%/app-data/pokemon/pokemon.db"\n' in out
+
+
+# --- $NPD_PUBLIC_URL
+
+
+@pytest.mark.parametrize(
+    ("path", "value", "expected"),
+    [
+        ("/docs/", "$NPD_PUBLIC_URL/", "https://natpat.net/docs/"),
+        ("/docs/", "${NPD_PUBLIC_URL}/x", "https://natpat.net/docs/x"),
+        ("/blog", "$NPD_PUBLIC_URL/", "https://natpat.net/blog/"),
+        ("/", "$NPD_PUBLIC_URL/", "https://natpat.net/"),
+        # Another variable's name only starts the same way: the app's own.
+        ("/docs/", "$NPD_PUBLIC_URLS", "$NPD_PUBLIC_URLS"),
+    ],
+)
+def test_the_public_url_is_filled_in_inside_env_values(monkeypatch, path, value, expected):
+    # A trailing slash on the site address must not double up.
+    monkeypatch.setattr("npd.settings.SITE_URL", "https://natpat.net/")
+    config = parse_config(
+        f'[service]\nstart = "run"\n[nginx]\npath = "{path}"\n[env]\nLINK = "{value}"\n',
+        repo_name="docs",
+    )
+    out = render_systemd_unit(config, 8200, Paths.under(Path("/srv/test")))
+    assert f'Environment="LINK={expected}"\n' in out
+
+
+def test_the_public_url_is_not_added_to_a_unit_that_does_not_use_it():
+    # Adding it to every unit would restart every app on the box.
+    config = parse_config(
+        '[service]\nstart = "run"\n[nginx]\npath = "/docs/"\n', repo_name="docs"
+    )
+    out = render_systemd_unit(config, 8200, Paths.under(Path("/srv/test")))
+    assert "PUBLIC_URL" not in out

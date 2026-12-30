@@ -1420,3 +1420,15 @@ def test_secret_show_says_which_secret_each_link_is_for(tmp_path, capsys):
     out = capsys.readouterr().out
     assert f"pokemon: MCP_TOKEN: {LINK}aaa\n" in out
     assert f"pokemon: MCP_TOKEN_2: {LINK}bbb\n" in out
+
+
+def test_a_shown_link_can_be_built_from_the_public_url(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr("npd.settings.SITE_URL", "https://example.test")
+    paths = Paths.under(tmp_path)
+    make_repo(paths, "pokemon", GENERATED_TOML.replace(LINK, "$NPD_PUBLIC_URL/mcp/"))
+    on_a_terminal(monkeypatch)
+    install("pokemon", paths=paths, runner=OpensslRunner(), prompt=answer())
+    link = "pokemon: MCP_TOKEN: https://example.test/pokemon/mcp/3f9a"
+    assert capsys.readouterr().out.splitlines()[-1] == link
+    show_secrets("pokemon", paths=paths, runner=RecordingRunner())
+    assert link in capsys.readouterr().out

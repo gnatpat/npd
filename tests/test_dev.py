@@ -144,3 +144,30 @@ def test_dev_env_values_can_point_into_the_checkouts_data_dir(tmp_path):
     assert env["DB"] == str(tmp_path / ".npd-data" / "app.db")
     # A secret is whatever was typed, never rewritten.
     assert env["COLLECTION_PASSWORD"] == "$NPD_DATA_DIR"
+
+
+@pytest.mark.parametrize(
+    ("prefix", "expected"),
+    [(True, "http://localhost:8123/docs/"), (False, "http://localhost:8123/")],
+)
+def test_dev_fills_in_the_local_address_as_the_public_url(tmp_path, prefix, expected):
+    config = cfg(
+        '[service]\nstart = "run"\n[nginx]\npath = "/docs/"\n'
+        '[env]\nLINK = "$NPD_PUBLIC_URL/"\n'
+    )
+    env = resolve_env(config, {}, port=8123, repo=tmp_path, prefix=prefix)
+    assert env["LINK"] == expected
+
+
+def test_dev_with_a_prefix_tells_the_app_the_address_the_proxy_listens_on(tmp_path, monkeypatch):
+    # Not the app's own port, which nobody opens.
+    config = cfg(
+        '[service]\nstart = "run"\n[nginx]\npath = "/docs/"\n'
+        '[env]\nLINK = "$NPD_PUBLIC_URL/"\n'
+    )
+    seen = {}
+    monkeypatch.setattr("npd.dev.serve", lambda **k: None)
+    monkeypatch.setattr("npd.dev.subprocess.call", lambda argv, **k: seen.update(k["env"]) or 0)
+    run_dev(config, tmp_path, port=8123, prefix=True, runner=RecordingRunner())
+    assert seen["LINK"] == "http://localhost:8123/docs/"
+    assert seen["PORT"] != "8123"

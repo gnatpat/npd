@@ -6,7 +6,7 @@ import threading
 from pathlib import Path
 
 from npd.config import AppConfig
-from npd.paths import expand_data_dir
+from npd.paths import expand_data_dir, expand_public_url, public_url
 from npd.proxy import serve
 from npd.runner import Runner
 from npd.secrets import missing_secrets, read_env_file
@@ -28,7 +28,7 @@ class MissingSecrets(Exception):
 
 
 def resolve_env(
-    config: AppConfig, dotenv: dict[str, str], *, port: int, repo: Path
+    config: AppConfig, dotenv: dict[str, str], *, port: int, repo: Path, prefix: bool = False
 ) -> dict[str, str]:
     """The environment `npd dev` runs the app with. Fails up front when a
     declared secret has no value, rather than letting the app die confusingly."""
@@ -39,7 +39,10 @@ def resolve_env(
     data_dir = repo / DEV_DATA_DIR
     data_dir.mkdir(exist_ok=True)
     env = dict(os.environ)
-    env.update({key: expand_data_dir(value, data_dir) for key, value in config.env.items()})
+    route = config.nginx.path if prefix and config.nginx else ""
+    url = public_url(route, site=f"http://localhost:{port}")
+    for key, value in config.env.items():
+        env[key] = expand_public_url(expand_data_dir(value, data_dir), url)
     env.update({name: dotenv[name] for name in config.secrets})
     # Safe to set PORT last and unconditionally: config.py reserves PORT and
     # PATH, so neither [env] nor [secrets] can contain them.
@@ -70,7 +73,7 @@ def run_dev(
     runner: Runner,
 ) -> int:
     """Run the app in the foreground. Returns the child's exit code."""
-    env = resolve_env(config, read_env_file(repo / ".env"), port=port, repo=repo)
+    env = resolve_env(config, read_env_file(repo / ".env"), port=port, repo=repo, prefix=prefix)
 
     if build and config.build:
         workdir = repo / config.build.workdir if config.build.workdir else repo
