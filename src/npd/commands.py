@@ -22,6 +22,8 @@ from npd.paths import (
     BACKUP_TIMER,
     ArtifactKind,
     Paths,
+    expand_data_dir,
+    expand_public_url,
 )
 from npd.ports import allocate_port, ports_in_use
 from npd.reconcile import (
@@ -504,7 +506,76 @@ def install(
     result = _deploy(config, repo, paths=paths, runner=runner, prompt=prompt)
     if hint:
         print(f"hint: {hint}", flush=True)
-    return result
+    if config.after_install is None:
+        return result
+    return _after_install(config, repo, paths=paths, healthy=result == 0) or result
+
+
+def _after_install(config: AppConfig, repo: Path, *, paths: Paths, healthy: bool) -> int:
+    """Run the command install ends with. It runs on every install, not just
+    the first, so nothing has to record which was first: the command itself
+    can see whether the app still needs it. With no terminal it is only named,
+    as what it prints may be a sign-in link and the output a public log."""
+    again = f"npd run {config.name} {config.after_install}"
+    if not healthy or not sys.stdout.isatty():
+        print(f"{config.name}: to finish setting up, run `{again}`", flush=True)
+        return 0
+    assert config.after_install is not None
+    if _call(config, repo, config.after_install, [], paths=paths) == 0:
+        return 0
+    print(
+        f"error: {config.name} is installed and running, but `{again}` failed; "
+        "run it again once it is fixed",
+        file=sys.stderr,
+    )
+    return 1
+
+
+def run_command(
+    name: str, command: str | None, args: list[str], *, paths: Paths, runner: Runner
+) -> int:
+    """Run one of the app's [commands], or list them. Returns its exit code."""
+    config, repo = load_app(name, paths=paths, runner=runner)
+    names = sorted(config.commands)
+    if command is None:
+        if not names:
+            print(f"{name}: declares no [commands]")
+        for known in names:
+            print(f"npd run {name} {known}")
+        return 0
+    if command not in config.commands:
+        raise ValueError(
+            f"{name} has no command {command!r}; its npd.toml has "
+            + (", ".join(names) or "no [commands]")
+        )
+    if not paths.systemd_unit_file(config.name).exists():
+        raise ValueError(f"{name} is not installed yet; run `npd install {name}` first")
+    return _call(config, repo, command, args, paths=paths)
+
+
+def _call(
+    config: AppConfig, repo: Path, command: str, args: list[str], *, paths: Paths
+) -> int:
+    """With the service's settings and folder, straight to the terminal (so
+    not through Runner). bash passes the arguments on as they are."""
+    assert config.service is not None
+    data_dir = paths.data_dir(config.name)
+    route = config.nginx.path if config.nginx else ""
+    env = dict(os.environ)
+    for key, value in config.env.items():
+        env[key] = expand_public_url(expand_data_dir(value, data_dir), route)
+    env.update(read_env_file(paths.env_file(config.name)))
+    env["PATH"] = settings.UNIT_PATH
+    env["NPD_DATA_DIR"] = str(data_dir)
+    port = ports_in_use(paths).get(config.name)
+    if port is not None:
+        env["PORT"] = str(port)
+    sys.stdout.flush()
+    return subprocess.call(
+        ["/bin/bash", "-c", f'{config.commands[command]} "$@"', command, *args],
+        cwd=repo / config.service.workdir,
+        env=env,
+    )
 
 
 def update(name: str, *, paths: Paths, runner: Runner, prompt: Prompt) -> int:

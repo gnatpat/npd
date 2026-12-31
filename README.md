@@ -145,6 +145,7 @@ One file at the root of each repository you deploy.
 [app]
 name = "pokemon"            # optional, defaults to the repository name
 type = "service"            # "service" (default) or "static"
+after_install = "invite"    # optional; the command `npd install` ends with
 
 [build]                     # omit if there is nothing to build
 workdir = "frontend"
@@ -178,6 +179,9 @@ start = "uv run uvicorn main:app --reload --port $PORT"
 workdir = "frontend"
 steps = ["npm ci", "npx tsc -b"]
 tools = { node = "24" }     # what GitHub must install: node, python, uv
+
+[commands]                  # optional; see "An app's own commands" below
+invite = "uv run python -m pokemon.people invite"
 
 [env]                       # non-secret, committed
 LOG_LEVEL = "info"
@@ -263,6 +267,19 @@ only on a terminal, so a deploy on push never puts it in the CI log.
 
 Locally, `npd dev` reads the same names from a gitignored `.env` in the repo
 root and tells you which are missing before it starts anything.
+
+### An app's own commands
+
+`[commands]` names scripts you run on the server now and then, and
+`npd run <app> <command>` runs one with the settings the service has: `[env]`,
+the secrets, `NPD_DATA_DIR` and `PORT`, in `service.workdir`. Anything after the
+command's name is passed on to it, and `npd run <app>` lists them. Each is a bash
+command line. It runs as you, outside any [sandbox](#sandboxing).
+
+`after_install` under `[app]` names one for `npd install` to end with, such as
+making the first account. It runs on every install, not only the first, so it
+must be safe to repeat. With no terminal it isn't run, only named, because what
+it prints may be private.
 
 ### Secrets in URLs
 
@@ -556,6 +573,7 @@ npd list [--fetch]            app, port, route, status, commit
 npd diff [<name>]             show what would change; writes nothing
 npd restart <name>
 npd logs <name> [-f]          journalctl for the app
+npd run <name> [<command>]    run one of the app's own [commands], or list them
 npd secret set <name> <NAME>  prompt for one secret value and store it
                               --stdin reads it from a pipe instead
 npd secret show <name>        print the secrets npd.toml says how to show

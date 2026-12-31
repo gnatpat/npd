@@ -69,6 +69,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("name")
     p.add_argument("-f", "--follow", action="store_true")
 
+    p = sub.add_parser("run", help="run one of the app's own [commands]")
+    p.add_argument("name")
+    p.add_argument("app_command", nargs="?", metavar="command", help="leave out to list them")
+    p.add_argument("args", nargs=argparse.REMAINDER, help="passed on to the command")
+
     p = sub.add_parser("remove")
     p.add_argument("name")
     p.add_argument("--purge", action="store_true", help="also delete clone and secrets")
@@ -267,6 +272,12 @@ def _dispatch(args: argparse.Namespace, paths: Paths) -> int:
 
     if args.command == "logs":
         return commands.logs(_validated(args.name), follow=args.follow)
+
+    if args.command == "run":
+        # No lock: a command may wait on a person, and must not hold up deploys.
+        return commands.run_command(
+            _validated(args.name), args.app_command, args.args, paths=paths, runner=runner
+        )
 
     if args.command == "remove":
         return commands.remove(

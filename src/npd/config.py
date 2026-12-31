@@ -71,17 +71,18 @@ class ConfigError(Exception):
 
 
 # Every key npd reads, per table. None means the table's keys are the user's
-# own names ([env], [secrets]). Anything else is a typo or a misplaced key,
+# own names ([commands], [env], [secrets]). Anything else is a typo or a misplaced key,
 # which would otherwise be silently ignored and surface, if at all, as a
 # misleading error about something else.
 _KNOWN_KEYS: dict[str, tuple[str, ...] | None] = {
-    "app": ("name", "type"),
+    "app": ("name", "type", "after_install"),
     "build": ("steps", "workdir", "output"),
     "service": ("start", "workdir", "health_path", "port", "sandbox"),
     "nginx": ("path", "strip_prefix", "client_max_body_size", "access_log"),
     "dev": ("start",),
     "check": ("steps", "workdir", "tools"),
     "backup": ("paths", "sqlite"),
+    "commands": None,
     "env": None,
     "secrets": None,
 }
@@ -206,6 +207,9 @@ class AppConfig:
     backup: BackupConfig | None = None
     env: dict[str, str] = field(default_factory=dict)
     secrets: dict[str, SecretConfig] = field(default_factory=dict)
+    # What `npd run <app> <name>` runs, and which of them `npd install` ends with.
+    commands: dict[str, str] = field(default_factory=dict)
+    after_install: str | None = None
 
     @property
     def is_static(self) -> bool:
@@ -255,6 +259,11 @@ def parse_config(text: str, *, repo_name: str) -> AppConfig:
             raise ConfigError("a static app must not declare [service]")
         if secrets:
             raise ConfigError("a static app must not declare [secrets]")
+        if "commands" in raw:
+            raise ConfigError(
+                "a static app must not declare [commands]: they run with the "
+                "service's settings, and it has no service"
+            )
         if build is None or not build.output:
             raise ConfigError("a static app requires build.output")
         if nginx is None:
@@ -262,6 +271,16 @@ def parse_config(text: str, *, repo_name: str) -> AppConfig:
         service = None
     else:
         service = _parse_service(_table(raw, "service"))
+
+    commands = _parse_commands(_table(raw, "commands"))
+    after_install = app.get("after_install")
+    if after_install is not None:
+        _string(after_install, "after_install", "app")
+        if after_install not in commands:
+            raise ConfigError(
+                f"app.after_install is {after_install!r}, which is not in [commands]; "
+                "it names the one `npd install` ends with"
+            )
 
     dev = _table(raw, "dev")
     dev_start = dev.get("start")
@@ -287,7 +306,26 @@ def parse_config(text: str, *, repo_name: str) -> AppConfig:
         backup=_parse_backup(_table(raw, "backup") if "backup" in raw else None),
         env=env,
         secrets=secrets,
+        commands=commands,
+        after_install=after_install,
     )
+
+
+COMMAND_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+
+
+def _parse_commands(raw: dict[str, Any]) -> dict[str, str]:
+    commands: dict[str, str] = {}
+    for name, value in raw.items():
+        if not COMMAND_NAME.fullmatch(name):
+            raise ConfigError(
+                f"[commands] has {name!r}; a name may only hold letters, digits, - and _, "
+                "as it is typed after `npd run <app>`"
+            )
+        commands[name] = _string(value, name, "commands")
+        if not commands[name].strip():
+            raise ConfigError(f"commands.{name} is empty, so there is nothing to run")
+    return commands
 
 
 def _check_public_url_unused(env: dict[str, str], secrets: dict[str, SecretConfig]) -> None:

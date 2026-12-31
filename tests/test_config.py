@@ -766,3 +766,42 @@ def test_a_shown_secret_must_still_contain_its_value_beside_the_public_url():
             '[secrets]\nKEY = { description = "d", show = "$NPD_PUBLIC_URL/" }\n',
             repo_name="x",
         )
+
+
+COMMANDS = """
+[commands]
+invite = "uv run accounts invite"
+"""
+
+
+def test_commands_are_kept_by_name():
+    config = parse_config(SERVICE_TOML + COMMANDS, repo_name="x")
+    assert config.commands == {"invite": "uv run accounts invite"}
+    assert config.after_install is None
+
+
+def test_after_install_names_a_command():
+    toml = (SERVICE_TOML + COMMANDS).replace("[app]", '[app]\nafter_install = "invite"')
+    assert parse_config(toml, repo_name="x").after_install == "invite"
+
+
+def test_after_install_must_name_a_command_there_is():
+    toml = SERVICE_TOML.replace("[app]", '[app]\nafter_install = "invite"')
+    with pytest.raises(ConfigError, match=r"after_install.*\[commands\]"):
+        parse_config(toml, repo_name="x")
+
+
+@pytest.mark.parametrize("line, message", [
+    ('invite = ""', "commands.invite is empty"),
+    ("invite = 3", "must be a string"),
+    ('"two words" = "true"', "typed after"),
+    ('"-h" = "true"', "typed after"),
+])
+def test_a_command_that_could_not_be_run_is_refused(line, message):
+    with pytest.raises(ConfigError, match=message):
+        parse_config(SERVICE_TOML + "\n[commands]\n" + line + "\n", repo_name="x")
+
+
+def test_a_static_app_may_not_declare_commands():
+    with pytest.raises(ConfigError, match="static app must not declare"):
+        parse_config(STATIC_TOML + COMMANDS, repo_name="x")
