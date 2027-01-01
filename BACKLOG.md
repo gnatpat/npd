@@ -1,7 +1,6 @@
 # Backlog
 
-Rough, unordered-within-sections. Found while migrating natpat.net onto npd
-(September 2026).
+Known bugs and ideas for npd itself, in no particular order within a section.
 
 ## Bugs
 
@@ -34,25 +33,23 @@ Rough, unordered-within-sections. Found while migrating natpat.net onto npd
   uv and Pythons system-wide (`/usr/local`, `UV_PYTHON_INSTALL_DIR`) so there
   is nothing in `/home` to expose. Check what each app writes besides its
   clone (pokemon's `collection.db` is in the clone, so that part is fine).
-- **An app template on top of `npd init`.** The code apps share (password gate,
-  MCP token check, page headers) is in https://github.com/gnatpat/natpat-kit. What
-  each app goes on to edit (page, database, tools, tests, `api.js`) is still copied
-  by hand. coach and fiction have yet to move to the kit.
+- **An app template on top of `npd init`.** The code apps share (accounts,
+  sign-in, chat connector, page headers) is in https://github.com/gnatpat/natpat-kit.
+  What each app goes on to edit (page, database, tools, tests, `api.js`) is still copied
+  by hand.
 - **`[dev.env]` overrides.** Blog's dev start is
   `env INSTANCE_PATH=$PWD/instance uv run flask ...` only because `[env]`
   can't differ between production and dev.
 - **A streaming option for SSE apps.** Something like `nginx.streaming = true`
   that renders `proxy_buffering off;` and a longer `proxy_read_timeout` into
   the location (and makes `npd dev`'s proxy flush instead of buffering). Today
-  every streaming app works around it itself: `exercise` (coach) sends
-  `X-Accel-Buffering: no` and a 15 s SSE keepalive comment so nginx neither
-  buffers the reply nor hits the default 60 s read timeout mid-turn
-  (`src/coach/app.py`, `SSE_HEADERS` / `KEEPALIVE_SECONDS`). With the option,
-  those become unnecessary (keep the keepalive anyway if any other proxy sits
+  each streaming app has to work around it: send `X-Accel-Buffering: no`, and a
+  keepalive comment every 15 s, so that nginx neither buffers the reply nor hits its
+  60 s read timeout. With the option, those become unnecessary (keep the keepalive anyway if any other proxy sits
   in front).
 - **A hard memory cap for build steps on cgroup v2 boxes.** `build.run_step`
   lowers a step's priority, makes it the OOM killer's first pick and times it
-  out, but cannot cap its memory: natpat.net (Ubuntu 20.04) is cgroup v1, where
+  out, but cannot cap its memory on a cgroup v1 box (Ubuntu 20.04), where
   `systemd-run --user --scope -p MemoryMax=...` runs but is not enforced. On a
   cgroup v2 box with the memory controller delegated to the user manager
   (Ubuntu 22.04+), wrapping each step in that command would make a greedy
@@ -79,36 +76,3 @@ Rough, unordered-within-sections. Found while migrating natpat.net onto npd
     built somewhere else, so build and run would have to become separate steps.
   - One copy of an app on one disk. SQLite needs that wherever it runs.
   - The port and the deployed commit are read back from the systemd unit.
-
-## Around the box (not npd code)
-
-- **Delete the leftovers of moving data out of the clones** (December 2026),
-  once a few nightly backups have run: `server/collection.db` in pokemon's
-  clone, `server/crochet.db` in crochet's, and `~/manual-backups/blog-*`. The
-  apps use their data folders now; the blog stays in `/blog`, which its
-  `[backup]` names.
-- **Decide about `~/app-data/fiction` and the wedding site.** No app is
-  installed for either; archive them or keep them, and back them up if kept.
-
-- **`site`'s GitHub Action holds an unrestricted SSH key** (probably the
-  unlabelled one in `authorized_keys`), and its push hook runs `site.py`, so
-  that secret is effectively root. Remove the key once `site` deploys through
-  npd; until then consider deleting it and deploying `site` by hand. Also check
-  whether the `DESKTOP-HJOM6N9` and `bethany@Nathans-MacBook-Pro.local` keys
-  are still needed.
-- **Blog: consider moving the route to `/blog/`** to match the other apps.
-- **Move the main site generator (`gnatpat/site`) onto npd.** Today it deploys
-  via GitHub Actions → push to `/site.git` → `post-receive` → `deploy.sh`, and
-  rebuilds non-atomically by `rmtree`-ing `/public_html/www`. Needed:
-  - npd: done — `nginx.path = "/"` is supported. The migration still has to
-    delete the hand-written `location /` (and `@manual`) from
-    `sites-available/natpat.net` in the same window, since nginx refuses two
-    `location /` blocks. `error_page 404 /404/` can stay.
-  - site: get the 68 MB of Unity games (`/resources/unity-games`) and `/static`
-    (swfs, favicon) into the repo, or accept them as hand-managed inputs.
-  - site: replace `requirements.txt` + `/env` with
-    `uv run --with jinja2 --with pyyaml python site.py`.
-- **Upgrade the droplet off Ubuntu 20.04** (standard support ended April 2025).
-  Shogi runs on `python2.7`, which newer releases drop, so port it to Python 3
-  as part of that (it has tests: `shogi_test.py`, `shogi_server_test.py`).
-- **Delete the `build-deploy-tool` branch.**
