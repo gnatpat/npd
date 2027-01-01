@@ -1568,3 +1568,28 @@ def test_systemd_forgets_the_timer_when_an_app_stops_declaring_backups(tmp_path)
     runner = RecordingRunner(stdout={"rev-parse": "abc123\n"})
     update("pokemon", paths=paths, runner=runner, prompt=answer())
     assert runner.ran("reset-failed npd-backup-pokemon.timer npd-backup-pokemon.service")
+
+
+@pytest.mark.parametrize("toml, name, static", [(POKEMON_TOML, "pokemon", False), (STATIC_TOML, "boggle", True)])
+def test_a_push_does_not_bring_back_a_removed_app_but_install_does(tmp_path, toml, name, static):
+    """A push to GitHub runs `npd update`, and remove keeps the clone."""
+    paths = Paths.under(tmp_path)
+    make_repo(paths, name, toml, static=static)
+    runner = RecordingRunner(stdout={"rev-parse": "abc123def4567890\n"})
+    install(name, paths=paths, runner=runner, prompt=answer())
+    assert update(name, paths=paths, runner=runner, prompt=answer()) == 0
+
+    remove(name, paths=paths, runner=runner, purge=False, confirm=lambda m: True)
+    after = RecordingRunner(stdout={"rev-parse": "fff123def4567890\n"})
+    with pytest.raises(ValueError, match=f"npd install {name}"):
+        update(name, paths=paths, runner=after, prompt=answer())
+    assert after.calls == []                # not even a pull
+    assert not paths.nginx_snippet_file(name).exists()
+
+    assert install(name, paths=paths, runner=runner, prompt=answer()) == 0
+    assert update(name, paths=paths, runner=runner, prompt=answer()) == 0
+
+
+def test_a_push_to_a_purged_app_says_the_same(tmp_path):
+    with pytest.raises(ValueError, match="npd install pokemon"):
+        update("pokemon", paths=Paths.under(tmp_path), runner=RecordingRunner(), prompt=answer())

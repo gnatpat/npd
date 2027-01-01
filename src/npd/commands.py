@@ -593,6 +593,13 @@ def _call(
 
 
 def update(name: str, *, paths: Paths, runner: Runner, prompt: Prompt) -> int:
+    # remove keeps the clone, so without this the next push to GitHub, which
+    # runs this, would quietly put a removed app back online.
+    if not owned_artifacts(name, paths):
+        raise ValueError(
+            f"{name} is not installed on this server, so there is nothing to update: it was "
+            f"removed, or its first install did not finish. `npd install {name}` installs it"
+        )
     config, repo = load_app(name, paths=paths, runner=runner)
     moved = pull_ff_only(repo, runner=runner)
     # Re-read: the pull may have changed npd.toml itself.

@@ -612,7 +612,8 @@ npd check [--github-outputs]                run this repo's [check] steps
 
 `npd remove` uninstalls: it stops the app, takes its service, address and nightly
 backup away, and keeps the clone, secrets and data, so `npd install` brings it
-back as it was. `--purge` also deletes those three. It shows exactly what it will
+back as it was. Pushing to its repository does not: `npd update` refuses an app
+that is not installed, so that deploy fails. `--purge` also deletes those three. It shows exactly what it will
 delete and deletes nothing unless you type `yes`.
 
 Both take one last backup, once the app has stopped, if it has a `[backup]` and
