@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from npd.backup import read_status, write_status
-from npd.commands import SYSTEMCTL as SYSTEMCTL_BIN
+from npd.systemd import SYSTEMCTL as SYSTEMCTL_BIN
 from npd.commands import install, remove, set_secret, show_secrets, status_of, update
 from npd.paths import MANAGED_HEADER, Paths
 from npd.runner import RecordingRunner

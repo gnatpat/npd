@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from npd import backup, restic, restore, settings
+from npd import backup, restic, restore, settings, systemd
 from npd.build import run_step
 from npd.config import RESERVED_ENV_KEYS, AppConfig, ConfigError, parse_config
 from npd.gitrepo import clone, head_commit, pull_ff_only, remote_url, repo_url
@@ -38,7 +38,6 @@ from npd.runner import Runner
 from npd.secrets import merge_secrets, missing_secrets, read_env_file, shown
 from npd.static import publish, published_commit, published_paths
 
-SYSTEMCTL = settings.SYSTEMCTL
 Prompt = Callable[[str, str], str]
 
 
@@ -71,20 +70,11 @@ def _disable_backup_timer(name: str, *, paths: Paths, runner: Runner) -> bool:
     it created, and removing the file first would leave a dangling link.
     Both units are named, since both were linked.
 
-    Stopped first and not with `disable --now`, which removes the links before
-    it stops anything. Returns whether there was one, for _forget_units once
-    the files are gone."""
+    Returns whether there was one, for systemd.forget once the files are gone."""
     if not BACKUP_TIMER.file(paths, name).exists():
         return False
-    for verb in ("stop", "disable"):
-        runner.run(["sudo", SYSTEMCTL, verb, *_backup_units(name)], check=False)
+    systemd.stop_and_disable(*_backup_units(name), runner=runner)
     return True
-
-
-def _forget_units(units: list[str], *, runner: Runner) -> None:
-    """systemd goes on listing a unit that failed after its file is gone. This
-    fails for a unit that did not, which is fine."""
-    runner.run(["sudo", SYSTEMCTL, "reset-failed", *units], check=False)
 
 
 def _enable_backup_timer(name: str, *, paths: Paths, runner: Runner) -> str | None:
@@ -93,8 +83,8 @@ def _enable_backup_timer(name: str, *, paths: Paths, runner: Runner) -> str | No
     timer = _backup_unit_name(BACKUP_TIMER, name)
     try:
         for kind in (BACKUP_SERVICE, BACKUP_TIMER):
-            runner.run(["sudo", SYSTEMCTL, "link", str(kind.file(paths, name))], check=False)
-        result = runner.run(["sudo", SYSTEMCTL, "enable", "--now", timer], check=False)
+            systemd.link(kind.file(paths, name), runner=runner)
+        result = systemd.enable_now(timer, runner=runner)
     except OSError as exc:
         why = str(exc)
     else:
@@ -245,19 +235,8 @@ def _show_fresh(config: AppConfig, names: list[str], *, paths: Paths) -> None:
 
 
 def _tail_journal(name: str) -> None:
-    """journalctl's output is for the operator to read right now, not for
-    this tool to consume -- going through Runner would capture it
-    (RealRunner sets capture_output=True) and throw it away, leaving "FAILED
-    health check" on screen with no diagnostics after it. Use
-    subprocess.call directly, as logs() does, so the lines reach the
-    terminal.
-
-    -q suppresses journalctl's own "Hint: You are currently not seeing
-    messages from other users..." preamble, which is noise here: the
-    operator just watched this exact unit fail its health check and does
-    not need to be told about permissions on messages from OTHER users.
-    """
-    subprocess.call(["journalctl", "-u", name, "-n", "20", "--no-pager", "-q"])
+    """Shown right after a failed health check, which says nothing of why."""
+    systemd.show_logs(name, lines=20, quiet=True)
 
 
 def _change_symbol(change: Change) -> str:
@@ -367,7 +346,7 @@ def _deploy(
     actions = apply_changes(changes, runner=runner)
     _report_actions(config.name, actions)
     if timer_dropped:
-        _forget_units(_backup_units(config.name), runner=runner)
+        systemd.forget(*_backup_units(config.name), runner=runner)
 
     if config.is_static:
         print(f"{config.name}: published")
@@ -384,18 +363,15 @@ def _deploy(
     # sees the unit file already in place, looks like there is nothing left
     # to do, and the old code skipped link/enable/start entirely --
     # registering nothing with systemd while still printing success.
-    # check=False on link because its only job here is to make sure the
-    # symlink exists; re-linking an already-linked unit is not an error we
-    # care about.
-    runner.run(["sudo", SYSTEMCTL, "link", str(unit)], check=False)
-    runner.run(["sudo", SYSTEMCTL, "enable", config.name])
+    systemd.link(unit, runner=runner)
+    systemd.enable(config.name, runner=runner)
     # A single restart covers both cases systemctl distinguishes: starting a
     # stopped/never-started unit and restarting a running one. It also runs
     # unconditionally for the same reason link/enable do: _deploy only runs
     # at all once install/update has already decided there is something to
     # do, and the partial-failure retry above must end with the service
     # actually running, not merely registered.
-    runner.run(["sudo", SYSTEMCTL, "restart", config.name])
+    systemd.restart(config.name, runner=runner)
     print(f"{config.name}: linked, enabled and restarted {config.name}.service")
 
     assert port is not None
@@ -687,10 +663,7 @@ def status_of(
     live_commit = published_commit(name, paths)
     active = "unknown"
     if port is not None:
-        result = runner.run(
-            ["sudo", SYSTEMCTL, "is-active", name], check=False
-        )
-        active = (result.stdout or "").strip() or "unknown"
+        active = systemd.state(name, runner=runner)
     elif live_commit is not None:
         active = "published"
     elif is_static:
@@ -853,7 +826,7 @@ def show_secrets(name: str, *, paths: Paths, runner: Runner) -> int:
 
 
 def restart(name: str, *, paths: Paths, runner: Runner) -> int:
-    runner.run(["sudo", SYSTEMCTL, "restart", name])
+    systemd.restart(name, runner=runner)
     print(f"{name}: restarted {name}.service")
     config, _ = load_app(name, paths=paths, runner=runner)
     port = ports_in_use(paths).get(name)
@@ -870,18 +843,7 @@ def restart(name: str, *, paths: Paths, runner: Runner) -> int:
 
 
 def logs(name: str, *, follow: bool) -> int:
-    """journalctl is a command the USER watches, not one whose output the
-    tool consumes — unlike everything else in this module, it must not go
-    through Runner (RealRunner captures stdout/stderr, so `npd logs`
-    would print nothing, and `-f` would capture an endless stream forever
-    with nothing on screen). subprocess.call inherits the terminal directly,
-    the same way dev.run_dev does for the foreground dev server."""
-    argv = ["journalctl", "-u", name, "-n", "50"]
-    if follow:
-        argv.append("-f")
-    else:
-        argv.append("--no-pager")
-    return subprocess.call(argv)  # not runner.run: output is for the user, not the tool
+    return systemd.show_logs(name, lines=50, follow=follow)
 
 
 def _last_backup(name: str, *, paths: Paths, runner: Runner) -> tuple[bool, str]:
@@ -965,16 +927,13 @@ def remove(
 
     was_service = unit.exists()
     if was_service:
-        runner.run(["sudo", SYSTEMCTL, "stop", name], check=False)
-        runner.run(["sudo", SYSTEMCTL, "disable", name], check=False)
+        systemd.stop_and_disable(name, runner=runner)
 
         # Confirm the stop actually took effect before deleting the unit
         # that defines it. If it did not, deleting the unit now would leave
         # a running service invisible to `npd list` (no port record, no
         # unit file) and awkward to kill by hand.
-        result = runner.run(["sudo", SYSTEMCTL, "is-active", name], check=False)
-        active = (result.stdout or "").strip()
-        if active == "active":
+        if systemd.state(name, runner=runner) == "active":
             raise ValueError(
                 f"{name}: still active after systemctl stop; "
                 "stop it by hand before removing"
@@ -991,7 +950,7 @@ def remove(
         _report_actions(name, actions)
     # One at a time: reset-failed stops at the first it does not know.
     for units in filter(None, (forget, [name] if was_service else [])):
-        _forget_units(units, runner=runner)
+        systemd.forget(*units, runner=runner)
 
     # After the app has stopped, so nothing can be written after it, and after
     # the config is gone, so a failure or Ctrl-C here leaves it plainly removed.

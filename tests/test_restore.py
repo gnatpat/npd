@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from npd import cli, restore as restore_module
+from npd import cli, restore as restore_module, systemd
 from npd.backup import MANIFEST_NAME
 from npd.config import parse_config
 from npd.paths import MANAGED_HEADER, Paths
@@ -211,7 +211,7 @@ def test_restore_moves_everything_at_the_declared_paths_aside_then_places_the_sn
     assert do_restore(paths, runner) == 0
 
     calls = [" ".join(c) for c in systemctl_calls(runner)]
-    assert calls == [f"sudo {cli.commands.SYSTEMCTL} stop coach", f"sudo {cli.commands.SYSTEMCTL} start coach"]
+    assert calls == [f"sudo {systemd.SYSTEMCTL} stop coach", f"sudo {systemd.SYSTEMCTL} start coach"]
     assert runner.seen_at["stop"] == before  # stopped before anything moved
     aside = paths.data / ASIDE_NAME / data.relative_to("/")
     assert tree(aside) == before  # every current file, including only-now.txt
@@ -622,7 +622,7 @@ def test_a_restore_that_fails_partway_loses_nothing_and_says_where_things_are(
     assert str(paths.data / ASIDE_NAME) in err
     assert "left stopped" in err
     calls = [" ".join(c) for c in systemctl_calls(runner)]
-    assert calls == [f"sudo {cli.commands.SYSTEMCTL} stop coach"]
+    assert calls == [f"sudo {systemd.SYSTEMCTL} stop coach"]
     assert health == []
     _every_original_file_survives(paths, data, before)
     assert leftovers(paths) == []
@@ -644,7 +644,7 @@ def test_an_interrupted_restore_is_re_raised_and_loses_nothing(
     assert str(paths.data / ASIDE_NAME) in err
     assert "left stopped" in err
     calls = [" ".join(c) for c in systemctl_calls(runner)]
-    assert calls == [f"sudo {cli.commands.SYSTEMCTL} stop coach"]
+    assert calls == [f"sudo {systemd.SYSTEMCTL} stop coach"]
     _every_original_file_survives(paths, data, before)
     assert leftovers(paths) == []
 

@@ -83,8 +83,8 @@ def test_a_missing_setting_names_the_line_to_add(monkeypatch):
         required("SITE_URL")
 
 
-def test_every_setting_the_readme_lists_can_go_in_the_file():
-    readme = (Path(__file__).parent.parent / "README.md").read_text()
-    table = readme.split("## Configuration")[1].split("\n## ")[0]
-    listed = set(re.findall(r"^\| `(\w+)`", table, re.M))
+def test_the_settings_page_lists_every_setting_and_no_others():
+    page = (Path(__file__).parent.parent / "docs" / "settings.md").read_text()
+    names = re.findall(r"^\| (`\w+`(?:, `\w+`)*) \|", page, re.M)
+    listed = {name.strip("`") for row in names for name in row.split(", ")}
     assert listed == set(settings.KEYS)

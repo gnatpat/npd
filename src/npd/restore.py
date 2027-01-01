@@ -22,7 +22,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Iterable
 
-from npd import commands, restic, settings
+from npd import commands, restic, systemd
 from npd.backup import MANIFEST_NAME, _AlreadyRunning, _only_backup_of
 from npd.backup_plan import _owner, plan_backup
 from npd.config import AppConfig
@@ -523,7 +523,7 @@ def _restore(config, repo, *, paths, runner, confirm, snapshot, to, now) -> int:
         try:
             with _only_backup_of(app, paths):
                 if service:
-                    runner.run(["sudo", settings.SYSTEMCTL, "stop", app])
+                    systemd.stop(app, runner=runner)
                     print(f"{app}: stopped", flush=True)
                 if not _swap(app, snap, aside, stopped=service):
                     return 1
@@ -541,6 +541,6 @@ def _restore(config, repo, *, paths, runner, confirm, snapshot, to, now) -> int:
         print(f"{app}: nothing was there before, so nothing was moved aside", flush=True)
     if not service:
         return 0
-    runner.run(["sudo", settings.SYSTEMCTL, "start", app])
+    systemd.start(app, runner=runner)
     print(f"{app}: started", flush=True)
     return _health_check(config, paths)

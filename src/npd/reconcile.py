@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
-from npd import settings
+from npd import systemd
 from npd.paths import (
     ARTIFACT_KINDS,
     BACKUP_SERVICE,
@@ -19,8 +19,6 @@ from npd.paths import (
 )
 from npd.render import Artifact
 from npd.runner import Runner
-
-SYSTEMCTL = settings.SYSTEMCTL
 
 
 class ForeignFile(Exception):
@@ -230,7 +228,7 @@ def apply_changes(
 
     if touched_units:
         try:
-            runner.run(["sudo", SYSTEMCTL, "daemon-reload"])
+            systemd.reread_units(runner=runner)
         except subprocess.CalledProcessError as e:
             _fail_and_rollback(
                 ReloadFailed, f"systemctl daemon-reload failed: {e}", changes, cause=e
@@ -239,7 +237,7 @@ def apply_changes(
 
     if touched_nginx:
         try:
-            runner.run(["sudo", SYSTEMCTL, "reload", "nginx"])
+            systemd.reload("nginx", runner=runner)
         except subprocess.CalledProcessError as e:
             raise ReloadFailed(
                 f"systemctl reload nginx failed: {e}", actions_completed=actions
