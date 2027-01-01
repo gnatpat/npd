@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from npd import backup, restore, settings
+from npd import backup, restic, restore, settings
 from npd.build import run_step
 from npd.config import RESERVED_ENV_KEYS, AppConfig, ConfigError, parse_config
 from npd.gitrepo import clone, head_commit, pull_ff_only, remote_url, repo_url
@@ -61,19 +61,30 @@ def _backup_unit_name(kind: ArtifactKind, name: str) -> str:
     return f"{kind.prefix}{name}{kind.suffix}"
 
 
-def _disable_backup_timer(name: str, *, paths: Paths, runner: Runner) -> None:
+def _backup_units(name: str) -> list[str]:
+    return [_backup_unit_name(kind, name) for kind in (BACKUP_TIMER, BACKUP_SERVICE)]
+
+
+def _disable_backup_timer(name: str, *, paths: Paths, runner: Runner) -> bool:
     """Stop the nightly timer, if this app has one on disk. Must run BEFORE
     its files are removed: `disable` needs the unit file to find the symlink
     it created, and removing the file first would leave a dangling link.
-    Both units are named, since both were linked."""
-    if BACKUP_TIMER.file(paths, name).exists():
-        runner.run(
-            [
-                "sudo", SYSTEMCTL, "disable", "--now",
-                _backup_unit_name(BACKUP_TIMER, name), _backup_unit_name(BACKUP_SERVICE, name),
-            ],
-            check=False,
-        )
+    Both units are named, since both were linked.
+
+    Stopped first and not with `disable --now`, which removes the links before
+    it stops anything. Returns whether there was one, for _forget_units once
+    the files are gone."""
+    if not BACKUP_TIMER.file(paths, name).exists():
+        return False
+    for verb in ("stop", "disable"):
+        runner.run(["sudo", SYSTEMCTL, verb, *_backup_units(name)], check=False)
+    return True
+
+
+def _forget_units(units: list[str], *, runner: Runner) -> None:
+    """systemd goes on listing a unit that failed after its file is gone. This
+    fails for a unit that did not, which is fine."""
+    runner.run(["sudo", SYSTEMCTL, "reset-failed", *units], check=False)
 
 
 def _enable_backup_timer(name: str, *, paths: Paths, runner: Runner) -> str | None:
@@ -350,10 +361,13 @@ def _deploy(
     # instead of left on disk holding a port forever.
     changes = plan_app_changes(config.name, render(config, port, paths, commit), paths)
     _report_changes(config.name, changes)
-    if config.backup is None:
-        _disable_backup_timer(config.name, paths=paths, runner=runner)
+    timer_dropped = config.backup is None and _disable_backup_timer(
+        config.name, paths=paths, runner=runner
+    )
     actions = apply_changes(changes, runner=runner)
     _report_actions(config.name, actions)
+    if timer_dropped:
+        _forget_units(_backup_units(config.name), runner=runner)
 
     if config.is_static:
         print(f"{config.name}: published")
@@ -863,6 +877,46 @@ def logs(name: str, *, follow: bool) -> int:
     return subprocess.call(argv)  # not runner.run: output is for the user, not the tool
 
 
+def _last_backup(name: str, *, paths: Paths, runner: Runner) -> tuple[bool, str]:
+    """Back up an app that has just been stopped for good. Returns whether its
+    data may now be deleted, and what to tell the person about to decide."""
+    try:
+        config, repo = load_app(name, paths=paths, runner=runner)
+    except FileNotFoundError:
+        # Without npd.toml nothing says what to back up, and never will.
+        when = backup.last_success(name, paths)
+        return True, (
+            "There is no npd.toml left to say what to back up. "
+            + (f"The last backup was {when:%Y-%m-%d %H:%M} UTC." if when
+               else "As far as npd knows, this data is not backed up anywhere.")
+        )
+    except (ConfigError, OSError, ValueError) as exc:
+        print(f"error: {name}: cannot tell what to back up: {exc}", file=sys.stderr, flush=True)
+        return False, ""
+    if config.backup is None:
+        return True, f"{name} has no [backup], so this data is not backed up anywhere."
+    try:
+        restic.restic_env(name, paths)
+    except restic.BackupNotSetUp as exc:
+        return True, f"This data is not backed up anywhere: {exc}."
+    if backup.nothing_to_save(config, repo, paths):
+        return True, "Nothing that [backup] names was ever created, so no backup was taken."
+    if backup.run_backup(
+        config, repo, paths=paths, runner=runner, now=lambda: datetime.now(timezone.utc)
+    ):
+        return False, ""
+    return True, (
+        "What [backup] names was backed up just now, and that stays off this server. "
+        "Nothing else here was, including the secrets."
+    )
+
+
+def _say_what_is_kept(name: str, paths: Paths) -> None:
+    data = paths.data_dir(name)
+    if data.is_dir() and any(data.iterdir()):
+        print(f"{name}: its data is still in {data}, and is not backed up from now on", flush=True)
+
+
 def remove(
     name: str,
     *,
@@ -900,9 +954,10 @@ def remove(
         )
         return 1
 
-    _disable_backup_timer(name, paths=paths, runner=runner)
+    forget = _backup_units(name) if _disable_backup_timer(name, paths=paths, runner=runner) else []
 
-    if unit.exists():
+    was_service = unit.exists()
+    if was_service:
         runner.run(["sudo", SYSTEMCTL, "stop", name], check=False)
         runner.run(["sudo", SYSTEMCTL, "disable", name], check=False)
 
@@ -927,6 +982,25 @@ def remove(
         _report_changes(name, changes)
         actions = apply_changes(changes, runner=runner)
         _report_actions(name, actions)
+    # One at a time: reset-failed stops at the first it does not know.
+    for units in filter(None, (forget, [name] if was_service else [])):
+        _forget_units(units, runner=runner)
+
+    # After the app has stopped, so nothing can be written after it, and after
+    # the config is gone, so a failure or Ctrl-C here leaves it plainly removed.
+    may_delete, about_backup = _last_backup(name, paths=paths, runner=runner)
+    if not may_delete:
+        if purge:
+            print(
+                f"error: {name}: not deleting anything without a last backup. It is uninstalled, "
+                f"and its files are all kept. Once `npd backup {name}` works, run "
+                f"`npd remove --purge {name}` again",
+                file=sys.stderr,
+                flush=True,
+            )
+            return 1
+        print(f"warning: {name}: the last backup failed; `npd backup {name}` tries again",
+              flush=True)
 
     if purge:
         # published_paths, not a hardcoded pair: a static app also leaves
@@ -939,13 +1013,19 @@ def remove(
         targets = [clone, env_file, paths.data_dir(name)] + published_paths(name, paths)
         existing = [t for t in targets if t.exists() or t.is_symlink()]
         listing = "\n".join(f"  {t}" for t in existing)
-        if not existing or not confirm(f"permanently delete:\n{listing}\n"):
+        if not existing or not confirm(
+            f"permanently delete:\n{listing}\n{about_backup}\n"
+        ):
             print("keeping the clone, env file, and any published static build")
+            _say_what_is_kept(name, paths)
             return 0
         for target in existing:
             if target.is_symlink() or target.is_file():
                 target.unlink()
             else:
                 shutil.rmtree(target)
+        backup.forget_status(name, paths)
+    else:
+        _say_what_is_kept(name, paths)
     print(f"{name}: removed")
     return 0

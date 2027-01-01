@@ -596,9 +596,9 @@ npd run <name> [<command>]    run one of the app's own [commands], or list them
 npd secret set <name> <NAME>  prompt for one secret value and store it
                               --stdin reads it from a pipe instead
 npd secret show <name>        print the secrets npd.toml says how to show
-npd remove <name> [--purge]   remove generated config (and the backup timer);
-                              --purge also deletes the clone, secrets and data
-                              folder, after confirmation
+npd remove <name> [--purge]   take one last backup and uninstall the app, keeping
+                              its files; --purge then deletes the clone, secrets
+                              and data folder, after confirmation
 npd backup setup              once per server: write /etc/npd/backup.env
 npd backup <name> [--dry-run] back up one app now; --dry-run lists the files
 npd backup list <name>        that app's snapshots
@@ -610,10 +610,20 @@ npd dev [--prefix] [--build] [--port N]     run this repo locally
 npd check [--github-outputs]                run this repo's [check] steps
 ```
 
-`npd remove --purge` shows exactly what it will delete, including the app's data
-folder, and deletes nothing unless you type `yes`. It never touches the
-off-box restic repositories; those are only ever pruned by retention. Delete
-them from the storage provider yourself if you want them gone.
+`npd remove` uninstalls: it stops the app, takes its service, address and nightly
+backup away, and keeps the clone, secrets and data, so `npd install` brings it
+back as it was. `--purge` also deletes those three. It shows exactly what it will
+delete and deletes nothing unless you type `yes`.
+
+Both take one last backup, once the app has stopped, if it has a `[backup]` and
+backups are set up. If that backup fails, `remove` warns, and `--purge` deletes
+nothing: fix it and run `--purge` again. The question says when the data is not
+backed up at all. Secrets never are.
+
+Neither touches the off-box restic repositories, so after a purge `npd install`
+and then `npd restore` brings the data back. They are only thinned out when a new
+backup runs, so a removed app's stay until you delete them from the storage
+provider yourself.
 
 A bare name resolves to `git@github.com:<github_user>/<name>.git`. Full
 git URLs work too.

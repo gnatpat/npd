@@ -147,6 +147,30 @@ def write_status(app: str, paths: Paths, *, ok: bool, when: datetime, error: str
     os.replace(tmp, f)
 
 
+def last_success(app: str, paths: Paths) -> datetime | None:
+    status = _readable_status(app, paths)
+    return status.last_success if status else None
+
+
+def forget_status(app: str, paths: Paths) -> None:
+    """For an app that is gone for good. Its backups are not touched."""
+    _status_file(app, paths).unlink(missing_ok=True)
+    (paths.backup_state / f"{app}.lock").unlink(missing_ok=True)
+    shutil.rmtree(paths.backup_state / app, ignore_errors=True)
+
+
+def nothing_to_save(config: AppConfig, repo: Path, paths: Paths) -> bool:
+    """Whether everything [backup] names is missing or an empty folder, as
+    after a first install that failed."""
+    try:
+        plan = plan_backup(config.backup, repo=repo, data_dir=paths.data_dir(config.name))
+        return not any(
+            any(p.iterdir()) if p.is_dir() else os.path.lexists(p) for p in (*plan.paths, *plan.sqlite)
+        )
+    except (ValueError, OSError):
+        return False  # the backup itself says what is wrong
+
+
 def _default_ping(url: str) -> None:
     with urllib.request.urlopen(url, timeout=10):
         pass

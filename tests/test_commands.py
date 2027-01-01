@@ -1,16 +1,17 @@
 import re
+import shutil
 import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
-from npd.backup import write_status
+from npd.backup import read_status, write_status
 from npd.commands import SYSTEMCTL as SYSTEMCTL_BIN
-from npd.commands import install, set_secret, show_secrets, status_of, update
+from npd.commands import install, remove, set_secret, show_secrets, status_of, update
 from npd.paths import MANAGED_HEADER, Paths
 from npd.runner import RecordingRunner
-from npd.secrets import read_env_file
+from npd.secrets import read_env_file, write_env_file
 from npd.static import published_commit
 
 POKEMON_TOML = """
@@ -1026,7 +1027,7 @@ def test_dropping_backup_disables_the_timer_and_removes_its_files(tmp_path):
     assert update("pokemon", paths=paths, runner=runner, prompt=answer()) == 0
     assert seen == [(True, True)]
     assert runner.ran(
-        f"sudo {SYSTEMCTL_BIN} disable --now npd-backup-pokemon.timer npd-backup-pokemon.service"
+        f"sudo {SYSTEMCTL_BIN} disable npd-backup-pokemon.timer npd-backup-pokemon.service"
     )
     assert not service.exists() and not timer.exists()
     assert paths.systemd_unit_file("pokemon").exists()
@@ -1051,7 +1052,7 @@ def test_remove_disables_the_backup_timer(tmp_path):
     assert remove("pokemon", paths=paths, runner=runner, purge=False, confirm=lambda m: True) == 0
     assert seen == [True]
     assert runner.ran(
-        f"sudo {SYSTEMCTL_BIN} disable --now npd-backup-pokemon.timer npd-backup-pokemon.service"
+        f"sudo {SYSTEMCTL_BIN} disable npd-backup-pokemon.timer npd-backup-pokemon.service"
     )
     assert not service.exists() and not timer.exists()
 
@@ -1432,3 +1433,138 @@ def test_a_shown_link_can_be_built_from_the_public_url(tmp_path, capsys, monkeyp
     assert capsys.readouterr().out.splitlines()[-1] == link
     show_secrets("pokemon", paths=paths, runner=RecordingRunner())
     assert link in capsys.readouterr().out
+
+
+# --- what `npd remove` does about an app's data ---
+
+
+def with_data(tmp_path, toml=BACKUP_TOML, *, backups=True, data=True):
+    paths = Paths.under(tmp_path)
+    make_repo(paths, "pokemon", toml)
+    if backups:
+        write_env_file(paths.backup_env, {
+            "NPD_BACKUP_REPOSITORY": "s3:https://r2.example/backups", "RESTIC_PASSWORD": "pw"})
+    install("pokemon", paths=paths, runner=RecordingRunner(), prompt=answer())
+    if data:
+        (paths.data_dir("pokemon") / "keep.txt").write_text("precious")
+    return paths
+
+
+def take_out(paths, runner=None, *, purge=False, yes=True):
+    """Remove it, and return the exit code, the questions asked and the commands run."""
+    runner, asked = runner or RecordingRunner(), []
+
+    def confirm(message):
+        asked.append(message)
+        return yes
+    code = remove("pokemon", paths=paths, runner=runner, purge=purge, confirm=confirm)
+    return code, asked, [" ".join(c) for c in runner.calls]
+
+
+def position(commands, fragment):
+    return next(i for i, c in enumerate(commands) if fragment in c)
+
+
+@pytest.mark.parametrize("purge", [False, True])
+def test_remove_takes_a_last_backup_once_the_app_has_stopped(tmp_path, purge):
+    paths = with_data(tmp_path)
+    code, _, commands = take_out(paths, purge=purge)
+    assert code == 0
+    assert position(commands, "stop pokemon") < position(commands, "restic backup")
+
+
+def test_remove_says_where_the_data_is_and_that_backups_have_ended(tmp_path, capsys):
+    paths = with_data(tmp_path)
+    capsys.readouterr()
+    take_out(paths)
+    out = capsys.readouterr().out
+    assert "pokemon backed up" in out
+    assert str(paths.data_dir("pokemon")) in out and "not backed up from now on" in out
+
+
+def test_a_failed_last_backup_only_warns_when_nothing_is_deleted(tmp_path, capsys):
+    paths = with_data(tmp_path)
+    code, _, _ = take_out(paths, RecordingRunner(results={"restic backup": 1}))
+    assert code == 0 and "last backup" in capsys.readouterr().out
+    assert not paths.systemd_unit_file("pokemon").exists()
+
+
+def test_purge_deletes_nothing_when_the_last_backup_fails_and_can_be_run_again(tmp_path, capsys):
+    paths = with_data(tmp_path)
+    code, asked, _ = take_out(paths, RecordingRunner(results={"restic backup": 1}), purge=True)
+    assert code == 1 and asked == []
+    assert "npd remove --purge pokemon" in capsys.readouterr().err
+    assert (paths.data_dir("pokemon") / "keep.txt").exists()
+    assert paths.clone_dir("pokemon").exists() and paths.env_file("pokemon").exists()
+
+    code, asked, commands = take_out(paths, purge=True)
+    assert code == 0 and len(asked) == 1 and position(commands, "restic backup")
+    assert not paths.data_dir("pokemon").exists()
+
+
+def test_purge_deletes_nothing_when_npd_toml_cannot_be_read(tmp_path):
+    paths = with_data(tmp_path)
+    (paths.clone_dir("pokemon") / "npd.toml").write_text("not toml [")
+    code, asked, _ = take_out(paths, purge=True)
+    assert code == 1 and asked == [] and paths.data_dir("pokemon").exists()
+
+
+def test_the_question_says_what_was_backed_up_and_that_secrets_were_not(tmp_path):
+    _, asked, _ = take_out(with_data(tmp_path), purge=True, yes=False)
+    assert "backed up just now" in asked[0] and "secrets" in asked[0]
+
+
+def test_the_question_says_when_the_data_is_not_backed_up_anywhere(tmp_path):
+    for name, toml, backups in (("a", POKEMON_TOML, True), ("b", BACKUP_TOML, False)):
+        paths = with_data(tmp_path / name, toml, backups=backups)
+        code, asked, commands = take_out(paths, purge=True)
+        assert code == 0 and "not backed up anywhere" in asked[0]
+        assert not any("restic" in c for c in commands)
+
+
+def test_the_question_gives_the_last_backup_when_the_clone_is_gone(tmp_path):
+    paths = with_data(tmp_path)
+    write_status("pokemon", paths, ok=True, when=datetime(2026, 11, 8, tzinfo=timezone.utc), error=None)
+    shutil.rmtree(paths.clone_dir("pokemon"))
+    code, asked, _ = take_out(paths, purge=True)
+    assert code == 0 and "2026-11-08" in asked[0]
+
+
+def test_an_app_that_never_made_any_data_can_be_purged(tmp_path):
+    """Such as one whose first install failed: its database was never created."""
+    toml = BACKUP_TOML + 'sqlite = ["$NPD_DATA_DIR/app.db"]\n'
+    paths = with_data(tmp_path, toml, data=False)
+    code, asked, commands = take_out(paths, purge=True)
+    assert code == 0 and len(asked) == 1 and not any("restic" in c for c in commands)
+
+
+def test_purge_deletes_the_backup_status_but_not_the_backups(tmp_path):
+    paths = with_data(tmp_path)
+    write_status("other", paths, ok=True, when=datetime.now(timezone.utc), error=None)
+    _, _, commands = take_out(paths, purge=True)
+    assert read_status("pokemon", paths) is None and read_status("other", paths)
+    assert [f.name for f in paths.backup_state.iterdir()] == ["other.json"]
+    # `forget` here is the usual thinning out that ends every backup.
+    ran = [c.split()[1:3] for c in commands if c.startswith("restic")]
+    assert {c[0] for c in ran} <= {"cat", "init", "snapshots", "backup", "forget"}, ran
+
+
+def test_systemd_forgets_the_app_and_its_timer(tmp_path):
+    """Stopped while systemd still knows them, and then any failure is cleared:
+    otherwise it goes on listing units that are gone as failed."""
+    _, _, commands = take_out(with_data(tmp_path))
+    timer, service = "npd-backup-pokemon.timer", "npd-backup-pokemon.service"
+    assert (commands.index(f"sudo {SYSTEMCTL_BIN} stop {timer} {service}")
+            < commands.index(f"sudo {SYSTEMCTL_BIN} disable {timer} {service}")
+            < commands.index(f"sudo {SYSTEMCTL_BIN} daemon-reload")
+            < commands.index(f"sudo {SYSTEMCTL_BIN} reset-failed {timer} {service}"))
+    assert commands.index(f"sudo {SYSTEMCTL_BIN} daemon-reload") < commands.index(
+        f"sudo {SYSTEMCTL_BIN} reset-failed pokemon")
+
+
+def test_systemd_forgets_the_timer_when_an_app_stops_declaring_backups(tmp_path):
+    paths = with_data(tmp_path)
+    (paths.clone_dir("pokemon") / "npd.toml").write_text(POKEMON_TOML)
+    runner = RecordingRunner(stdout={"rev-parse": "abc123\n"})
+    update("pokemon", paths=paths, runner=runner, prompt=answer())
+    assert runner.ran("reset-failed npd-backup-pokemon.timer npd-backup-pokemon.service")
