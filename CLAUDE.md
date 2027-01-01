@@ -1,8 +1,10 @@
 # Working on npd
 
 npd generates systemd units and nginx snippets from an `npd.toml` per repo.
-`README.md` is the user-facing documentation, `BACKLOG.md` is the running list
-of known bugs and ideas. This file is the stuff that is easy to break and hard
+`README.md` is the guide for users and `docs/*.md` the reference behind it (every
+`npd.toml` key, deploying on push, backups, settings): say a thing in one of them,
+and link to it from the other. `BACKLOG.md` is the running list of known bugs and
+ideas. This file is the stuff that is easy to break and hard
 to infer from any single file.
 
 ## Shape

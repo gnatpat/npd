@@ -69,7 +69,7 @@ Rough, unordered-within-sections. Found while migrating natpat.net onto npd
 ## Direction
 
 - **Other places to deploy to** (AWS, Kubernetes). Not planned. The interface would
-  be the README's "What an app can rely on", with something else in the right-hand
+  be the README's "App environment", with something else in the right-hand
   column. Don't build a second backend, or an interface for one, until there is a
   real one to build: an interface designed from one example takes its shape. Until
   then, keep new `npd.toml` keys about what the app needs, not what provides it.
