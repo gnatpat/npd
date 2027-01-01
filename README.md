@@ -333,6 +333,25 @@ a rebuild never serves a half-copied tree. The build it replaced stays on disk
 (older ones are deleted), and `npd list` shows a static app as `published` with
 the commit actually being served.
 
+## What an app can rely on
+
+An app needs no code that knows about `npd`. This is everything it is promised,
+and what provides it today:
+
+| An app gets | From |
+|---|---|
+| its start command run, and restarted if it stops | systemd |
+| a port to listen on, in `PORT` | the generated unit |
+| a public address, and the prefix in `X-Forwarded-Prefix` | nginx |
+| a folder that survives deploys, in `NPD_DATA_DIR` | `~/app-data/<app>` |
+| settings and secrets as environment variables | the unit and `/etc/npd/env/` |
+| its own commands, run with the same settings | `npd run` |
+| a health check after each deploy | `npd` |
+| a nightly backup of what it names | a systemd timer and restic |
+
+It is also promised that only one copy runs at a time on that folder, which is
+what makes SQLite a safe choice.
+
 ## Data folders
 
 Every service gets one folder for its data, and is told where it is in

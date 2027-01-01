@@ -66,6 +66,20 @@ Rough, unordered-within-sections. Found while migrating natpat.net onto npd
 - **Quieter npm builds.** Consider recommending `npm ci --no-audit --no-fund`
   in the README's examples.
 
+## Direction
+
+- **Other places to deploy to** (AWS, Kubernetes). Not planned. The interface would
+  be the README's "What an app can rely on", with something else in the right-hand
+  column. Don't build a second backend, or an interface for one, until there is a
+  real one to build: an interface designed from one example takes its shape. Until
+  then, keep new `npd.toml` keys about what the app needs, not what provides it.
+  What is tied to this kind of server today:
+  - `[nginx]` is named after its provider, and so is what is in it.
+  - Building happens in a clone on the server. Kubernetes runs a container image
+    built somewhere else, so build and run would have to become separate steps.
+  - One copy of an app on one disk. SQLite needs that wherever it runs.
+  - The port and the deployed commit are read back from the systemd unit.
+
 ## Around the box (not npd code)
 
 - **Delete the leftovers of moving data out of the clones** (December 2026),
