@@ -1,0 +1,41 @@
+#!/bin/sh
+# Makes one app's two users and its folders. npd-user@<app>.service runs this as root,
+# because only root can add a user or give a folder to one. It is safe to run again.
+#
+# The folders these go in belong to root, so nothing can be waiting there under an
+# app's name, such as a link to somewhere else.
+set -eu
+export LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+app=$1
+case $app in
+  '' | -* | *[!a-z0-9-]*) echo "npd-make-users: not an app's name: $app" >&2; exit 2 ;;
+esac
+[ ${#app} -le 27 ] || { echo "npd-make-users: too long: $app" >&2; exit 2; }
+
+run=npd-$app      # runs the app, and owns its data
+build=npdb-$app   # builds the app, and owns its code
+root=/srv/npd
+
+add_user() {
+  id -u "$1" >/dev/null 2>&1 ||
+    useradd --system --user-group --no-create-home --home-dir /nonexistent \
+      --shell /usr/sbin/nologin "$1"
+}
+add_user "$run"
+add_user "$build"
+# npd may run commands as the members of this group, and no one else.
+usermod -aG npd-apps "$run"
+# These two can read the app's folder: one to build there, one to serve static files.
+usermod -aG "npd-apps,$run" "$build"
+usermod -aG "$run" www-data
+
+install -d -o npd -g "$run" -m 0750 "$root/apps/$app"
+# Everything made in `releases` gets the build user's group, which is how npd can let
+# the build user into a release. It is made with npd's rights and not root's: it goes
+# in a folder that npd owns, and could have swapped for a link.
+setpriv --reuid=npd --regid="$build" --clear-groups \
+  sh -c 'umask 022; [ -d "$1" ] || mkdir -m 2755 "$1"' sh "$root/apps/$app/releases"
+install -d -o "$run" -g "$run" -m 0700 "$root/data/$app"
+install -d -o "$build" -g "$build" -m 0700 "$root/cache/$app"
+install -d -o "$run" -g npd -m 2770 "$root/work/$app"

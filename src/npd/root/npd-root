@@ -1,0 +1,44 @@
+#!/usr/bin/python3 -I
+"""The only way npd reaches root: sudo lets the `npd` user run this, and nothing else.
+
+It belongs to root, so npd can't change it, and uses nothing of npd's. It does what
+is listed here to npd's own services and to nginx, and refuses everything else."""
+
+import os
+import re
+import sys
+
+SYSTEMCTL = "/usr/bin/systemctl"
+NGINX = "/usr/sbin/nginx"
+
+VERBS = ("enable", "disable", "start", "stop", "restart", "reset-failed")
+# The name can't reach systemd as an option or as another service.
+UNIT = re.compile(
+    r"npd-(?:(?:app|build|user)@[a-z0-9][a-z0-9-]{0,26}\.service"
+    r"|backup@[a-z0-9][a-z0-9-]{0,26}\.(?:service|timer))"
+)
+NGINX_REQUESTS = {
+    "nginx-test": [NGINX, "-t", "-q"],
+    "nginx-reload": [SYSTEMCTL, "reload", "nginx.service"],
+}
+
+
+def command_for(request):
+    """The command this request stands for, or None if it isn't allowed."""
+    if len(request) == 1:
+        return NGINX_REQUESTS.get(request[0])
+    if len(request) == 2 and request[0] in VERBS and UNIT.fullmatch(request[1]):
+        return [SYSTEMCTL, request[0], request[1]]
+    return None
+
+
+def main():
+    command = command_for(sys.argv[1:])
+    if command is None:
+        print(f"npd-root: refused: {' '.join(sys.argv[1:])!r}", file=sys.stderr)
+        return 2
+    os.execve(command[0], command, {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"})
+
+
+if __name__ == "__main__":
+    sys.exit(main())

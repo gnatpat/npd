@@ -1,0 +1,15 @@
+# Backs up one app. Runs as npd, which has the app's own user copy the data and then
+# sends the copy. %i is the app's name.
+[Unit]
+Description=npd backup %i
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=npd
+ExecStart=/usr/local/bin/npd-server backup %i
+Nice=19
+IOSchedulingClass=idle
+# Ends one stuck on a dead network before the next night's.
+TimeoutStartSec=6h

@@ -1,0 +1,5 @@
+# Installed by npd's setup script, as /etc/sudoers.d/npd.
+# The only way npd reaches root:
+npd ALL=(root) NOPASSWD: /usr/local/sbin/npd-root
+# npd can act as an app's users, which can't reach root:
+npd ALL=(%npd-apps) NOPASSWD:SETENV: ALL

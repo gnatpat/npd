@@ -1,0 +1,122 @@
+"""Root's files. What they do to a real server is tested there."""
+
+import importlib.machinery
+import importlib.util
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+import npd
+
+ROOT = Path(npd.__file__).parent / "root"
+LONGEST = "a" * 27
+
+
+def load():
+    loader = importlib.machinery.SourceFileLoader("npd_root", str(ROOT / "npd-root"))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("npd_root", loader))
+    loader.exec_module(module)
+    return module
+
+
+npd_root = load()
+
+
+@pytest.mark.parametrize("verb", ["enable", "disable", "start", "stop", "restart", "reset-failed"])
+@pytest.mark.parametrize(
+    "unit",
+    ["npd-app@pub-signs.service", "npd-build@a.service", "npd-user@2048.service",
+     "npd-backup@a.service", "npd-backup@a.timer", f"npd-app@{LONGEST}.service"],
+)  # fmt: skip
+def test_npd_root_acts_on_npds_own_services(verb, unit):
+    assert npd_root.command_for([verb, unit]) == ["/usr/bin/systemctl", verb, unit]
+
+
+def test_npd_root_tests_and_reloads_nginx():
+    assert npd_root.command_for(["nginx-test"]) == ["/usr/sbin/nginx", "-t", "-q"]
+    assert npd_root.command_for(["nginx-reload"]) == ["/usr/bin/systemctl", "reload", "nginx.service"]
+
+
+@pytest.mark.parametrize(
+    "request_",
+    [
+        [],
+        [""],
+        ["daemon-reload"],
+        ["start"],
+        ["nginx-test", "-c", "/tmp/mine.conf"],
+        ["link", "npd-app@a.service"],
+        ["edit", "npd-app@a.service"],
+        ["start", "ssh.service"],
+        ["start", "npd-app@a.service", "ssh.service"],
+        ["start", "npd-app@a"],
+        ["start", "npd-app@.service"],
+        ["start", "npd-app@-a.service"],
+        ["start", "npd-app@A.service"],
+        ["start", "npd-app@../a.service"],
+        ["start", "npd-app@a\\x2fb.service"],
+        ["start", "npd-app@*.service"],
+        ["start", "npd-app@a.service\n"],
+        ["start", "npd-app@a.timer"],
+        ["start", "xnpd-app@a.service"],
+        ["start", "--root=/tmp/npd-app@a.service"],
+        ["--root=/tmp", "npd-app@a.service"],
+        ["start", f"npd-app@{LONGEST}a.service"],
+    ],
+)
+def test_npd_root_refuses_everything_else(request_):
+    assert npd_root.command_for(request_) is None
+
+
+def test_npd_root_says_what_it_refused():
+    done = subprocess.run([ROOT / "npd-root", "start", "ssh"], capture_output=True, text=True)
+    assert (done.returncode, done.stderr) == (2, "npd-root: refused: 'start ssh'\n")
+
+
+@pytest.mark.parametrize("name", ["", "-a", "a/b", "..", "A", "a b", "a;b", LONGEST + "a", "a\n"])
+def test_users_are_not_made_for_something_that_is_not_an_app_name(name):
+    done = subprocess.run([ROOT / "npd-make-users", name], capture_output=True, text=True)
+    assert done.returncode == 2
+    assert "npd-make-users" in done.stderr
+
+
+def unit(name):
+    return (ROOT / "units" / name).read_text()
+
+
+def test_a_build_can_write_only_to_its_release_and_its_cache():
+    assert re.findall(r"^ReadWritePaths=(.*)", unit("npd-build@.service"), re.M) == [
+        "/srv/npd/apps/%i/building/code /srv/npd/cache/%i"
+    ]
+
+
+def test_an_app_can_write_only_to_its_data():
+    assert re.findall(r"^ReadWritePaths=(.*)", unit("npd-app@.service"), re.M) == ["/srv/npd/data/%i"]
+
+
+@pytest.mark.parametrize("name", ["npd-app@.service", "npd-build@.service"])
+def test_what_runs_an_apps_own_code_is_shut_in(name):
+    lines = unit(name).splitlines()
+    for line in ("ProtectSystem=strict", "ProtectHome=yes", "PrivateTmp=yes", "NoNewPrivileges=yes"):
+        assert line in lines
+    for limit in ("MemoryMax=", "TasksMax=", "CPUQuota="):
+        assert any(line.startswith(limit) for line in lines)
+    assert re.search(r"^User=npdb?-%i$", unit(name), re.M)
+
+
+@pytest.mark.skipif(not shutil.which("systemd-analyze"), reason="needs systemd")
+@pytest.mark.parametrize("name", sorted(p.name for p in (ROOT / "units").iterdir()))
+def test_systemd_understands_each_service(tmp_path, name):
+    for file in (ROOT / "units").iterdir():
+        # The programs are only on a server.
+        text = re.sub(r"ExecStart=/usr/local/\S+", "ExecStart=/bin/true", file.read_text())
+        (tmp_path / file.name.replace("@", "@garden")).write_text(text)
+    target = tmp_path / name.replace("@", "@garden")
+    done = subprocess.run(["systemd-analyze", "verify", str(target)], capture_output=True, text=True)
+    # Newer than some systemds: it only keeps each app's backup at the same time of night.
+    known = ("FixedRandomDelay", "ProtectProc")
+    problems = [x for x in done.stderr.splitlines() if str(tmp_path) in x and not any(k in x for k in known)]
+    assert problems == []

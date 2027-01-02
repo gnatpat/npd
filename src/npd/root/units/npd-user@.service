@@ -1,0 +1,7 @@
+# Makes one app's users and folders. %i is the app's name.
+[Unit]
+Description=npd users and folders for %i
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/npd-make-users %i

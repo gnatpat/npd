@@ -5,12 +5,15 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any
 
-from npd.paths import app_name_error, expand_public_url, uses_public_url
+from npd.envfile import ENV_NAME
+from npd.paths import app_name_error, expand_data_dir, expand_public_url, uses_public_url
 
 VALID_TYPES = ("service", "static")
-NGINX_PATH_PATTERN = re.compile(r"^[A-Za-z0-9/_.~-]+$")
-BODY_SIZE_PATTERN = re.compile(r"^\d+[kKmMgG]?$")
-RESERVED_ENV_KEYS = ("PORT", "PATH", "NPD_DATA_DIR", "NPD_PUBLIC_URL")
+# For fullmatch, always: `$` would let a line break through at the end.
+NGINX_PATH_PATTERN = re.compile(r"[A-Za-z0-9/_.~-]+")
+BODY_SIZE_PATTERN = re.compile(r"[0-9]+[kKmMgG]?")
+HEALTH_PATH_PATTERN = re.compile(r"/[!-~]*")
+RESERVED_ENV_KEYS = ("PORT", "PATH", "NPD_DATA_DIR", "NPD_PUBLIC_URL", "NPD_COMMIT")
 MIN_UNPRIVILEGED_PORT = 1024
 MAX_PORT = 65535
 
@@ -33,35 +36,28 @@ def _has_invalid_chars(value: str) -> str | None:
 
 
 def _check_reserved_names(env: dict[str, str], secrets: dict[str, Any]) -> None:
-    """Reject the names npd gives a meaning to in either [env] or [secrets]: PORT is assigned by
-    npd and PATH is set explicitly in the generated unit, so an app
-    declaring either would silently fight the generated values."""
+    """An app that set one of these would silently fight npd's own value."""
     for key in env:
         if key in RESERVED_ENV_KEYS:
             raise ConfigError(
-                f"{key!r} may not be set in [env]; PORT is assigned by npd, "
-                "PATH is set explicitly in the generated unit, NPD_DATA_DIR is the "
-                "app's data folder, which npd creates and backs up, and "
-                "NPD_PUBLIC_URL is the app's address, which npd works out"
+                f"{key!r} may not be set in [env]; npd gives it a value itself"
             )
     for key in secrets:
         if key in RESERVED_ENV_KEYS:
             raise ConfigError(
-                f"{key!r} may not be set in [secrets]; PORT is assigned by npd, "
-                "PATH is set explicitly in the generated unit, NPD_DATA_DIR is the "
-                "app's data folder, which npd creates and backs up, and "
-                "NPD_PUBLIC_URL is the app's address, which npd works out"
+                f"{key!r} may not be set in [secrets]; npd gives it a value itself"
             )
 
 
 def _check_value_characters(table: dict[str, str], table_name: str) -> None:
-    """Reject control characters, double quotes, or backslashes in either
-    the keys or values of an [env]/[secrets] table — these would corrupt the
-    generated unit's `Environment=`/`EnvironmentFile=` lines."""
+    """systemd reads these from a file of KEY="value" lines, where such a
+    character would end a value early or start a variable of its own."""
     for key, value in table.items():
-        invalid = _has_invalid_chars(key)
-        if invalid:
-            raise ConfigError(f"{table_name} key {key!r} contains {invalid}")
+        if not ENV_NAME.fullmatch(key):
+            raise ConfigError(
+                f"{table_name} key {key!r} is not a valid environment variable name: letters, "
+                "digits and underscores only, and not starting with a digit"
+            )
         invalid = _has_invalid_chars(value)
         if invalid:
             raise ConfigError(f"{table_name} value for {key!r} contains {invalid}")
@@ -78,7 +74,7 @@ class ConfigError(Exception):
 _KNOWN_KEYS: dict[str, tuple[str, ...] | None] = {
     "app": ("name", "type", "after_install"),
     "build": ("steps", "workdir", "output"),
-    "service": ("start", "workdir", "health_path", "port", "sandbox"),
+    "service": ("start", "workdir", "health_path", "port"),
     "nginx": ("path", "strip_prefix", "client_max_body_size", "access_log"),
     "dev": ("start",),
     "check": ("steps", "workdir", "tools"),
@@ -102,6 +98,11 @@ def _check_known_keys(raw: dict[str, Any]) -> None:
         if keys is None or not isinstance(section, dict):
             continue
         for key in section:
+            if (table, key) == ("service", "sandbox"):
+                raise ConfigError(
+                    "service.sandbox is gone, as every app now has its own user and that "
+                    "protection; delete the line"
+                )
             if key not in keys:
                 raise ConfigError(
                     f"unknown key {table}.{key}; [{table}] accepts {', '.join(keys)}"
@@ -182,7 +183,7 @@ class CheckConfig:
 
 @dataclass(frozen=True)
 class BackupConfig:
-    # Raw strings as written in npd.toml; $NPD_DATA_DIR is expanded later.
+    # As written in npd.toml, so starting with $NPD_DATA_DIR.
     paths: tuple[str, ...] = ()
     sqlite: tuple[str, ...] = ()
 
@@ -193,7 +194,6 @@ class ServiceConfig:
     workdir: str = ""
     health_path: str | None = None
     port: int | None = None
-    sandbox: bool = False
 
 
 @dataclass(frozen=True)
@@ -226,7 +226,7 @@ class AppConfig:
     backup: BackupConfig | None = None
     env: dict[str, str] = field(default_factory=dict)
     secrets: dict[str, SecretConfig] = field(default_factory=dict)
-    # What `npd run <app> <name>` runs, and which of them `npd install` ends with.
+    # What `npd run <app> <name>` runs, and which of them an app's first deploy ends with.
     commands: dict[str, str] = field(default_factory=dict)
     after_install: str | None = None
 
@@ -298,7 +298,7 @@ def parse_config(text: str, *, repo_name: str) -> AppConfig:
         if after_install not in commands:
             raise ConfigError(
                 f"app.after_install is {after_install!r}, which is not in [commands]; "
-                "it names the one `npd install` ends with"
+                "it names the one the first deploy ends with"
             )
 
     dev = _table(raw, "dev")
@@ -414,10 +414,23 @@ def _parse_build(raw: dict[str, Any] | None) -> BuildConfig | None:
     if not isinstance(steps_raw, list):
         raise ConfigError(f"build.steps must be a list, got {type(steps_raw).__name__}")
     steps = tuple(str(s) for s in steps_raw)
+    for step in steps:
+        try:
+            argv = shlex.split(step)
+        except ValueError as exc:
+            raise ConfigError(f"build step {step!r} cannot be split into words: {exc}") from exc
+        if not argv:
+            raise ConfigError("build.steps has an empty step, so there is nothing to run")
+    output = _folder(raw, "output", "build")
+    if output and not NGINX_PATH_PATTERN.fullmatch(output):
+        raise ConfigError(
+            f"build.output {output!r} may only hold letters, digits and / - _ . ~, "
+            "as it goes into nginx's config"
+        )
     return BuildConfig(
         steps=steps,
         workdir=_folder(raw, "workdir", "build"),
-        output=_folder(raw, "output", "build"),
+        output=output,
     )
 
 
@@ -447,7 +460,7 @@ def _parse_check(raw: dict[str, Any] | None) -> CheckConfig | None:
                 f"check.tools has {tool!r}, which the GitHub check job cannot install; "
                 f"supported: {', '.join(SUPPORTED_TOOLS)}"
             )
-        if not isinstance(version, str) or not TOOL_VERSION_PATTERN.match(version):
+        if not isinstance(version, str) or not TOOL_VERSION_PATTERN.fullmatch(version):
             raise ConfigError(
                 f"check.tools.{tool} must be a version string such as \"24\" or "
                 f"\"latest\", got {version!r}"
@@ -472,6 +485,16 @@ def _parse_backup(raw: dict[str, Any] | None) -> BackupConfig | None:
             "backup.paths or backup.sqlite must name something; "
             "a [backup] with nothing in it would report success while saving nothing"
         )
+    for key, values in lists.items():
+        for value in values:
+            # What is left is where it is inside the data folder.
+            inside = expand_data_dir(value, PurePosixPath("@"))
+            path = PurePosixPath(inside)
+            if inside == value or path.parts[0] != "@" or ".." in path.parts:
+                raise ConfigError(
+                    f"backup.{key} has {value!r}, but it must be $NPD_DATA_DIR or something in "
+                    "it: that is the only folder an app can write to, so its data has to be there"
+                )
     return BackupConfig(paths=lists["paths"], sqlite=lists["sqlite"])
 
 
@@ -503,17 +526,19 @@ def _parse_service(raw: dict[str, Any] | None) -> ServiceConfig:
             raise ConfigError(
                 f"service.port {port} is above the maximum valid port {MAX_PORT}"
             )
-    sandbox = raw.get("sandbox", False)
-    if not isinstance(sandbox, bool):
+    health_path = raw.get("health_path")
+    if health_path is not None and not HEALTH_PATH_PATTERN.fullmatch(
+        _string(health_path, "health_path", "service")
+    ):
         raise ConfigError(
-            f"service.sandbox must be true or false, got {type(sandbox).__name__}"
+            f"service.health_path must start with '/' and hold no spaces, got {health_path!r}: "
+            "npd asks the app itself for it, at 127.0.0.1"
         )
     return ServiceConfig(
         start=start,
         workdir=_folder(raw, "workdir", "service"),
-        health_path=raw.get("health_path"),
+        health_path=health_path,
         port=port,
-        sandbox=sandbox,
     )
 
 
@@ -523,7 +548,7 @@ def _parse_nginx(raw: dict[str, Any] | None, app_type: str) -> NginxConfig | Non
     path = str(raw.get("path", ""))
     if not path.startswith("/"):
         raise ConfigError(f"nginx.path must start with '/', got {path!r}")
-    if not NGINX_PATH_PATTERN.match(path):
+    if not NGINX_PATH_PATTERN.fullmatch(path):
         raise ConfigError(
             f"nginx.path {path!r} contains invalid characters; "
             "it may only contain letters, digits, and / - _ . ~"
@@ -536,7 +561,7 @@ def _parse_nginx(raw: dict[str, Any] | None, app_type: str) -> NginxConfig | Non
         )
     size = raw.get("client_max_body_size")
     size_str = str(size) if size is not None else None
-    if size_str is not None and not BODY_SIZE_PATTERN.match(size_str):
+    if size_str is not None and not BODY_SIZE_PATTERN.fullmatch(size_str):
         raise ConfigError(
             f"nginx.client_max_body_size {size_str!r} is invalid; it must be digits "
             "optionally followed by a single k, m, or g (e.g. '10m')"

@@ -1,0 +1,12 @@
+# Backs up one app every night, between 01:00 and 06:00. Each app keeps its own time.
+[Unit]
+Description=npd nightly backup of %i
+
+[Timer]
+OnCalendar=*-*-* 01:00:00
+RandomizedDelaySec=5h
+FixedRandomDelay=true
+Persistent=true
+
+[Install]
+WantedBy=timers.target

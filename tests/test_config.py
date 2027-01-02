@@ -280,7 +280,7 @@ def test_service_start_containing_newline_is_rejected():
 
 
 def test_app_name_containing_path_traversal_is_rejected():
-    with pytest.raises(ConfigError, match="contains slashes"):
+    with pytest.raises(ConfigError, match="cannot be an app's name"):
         parse_config(
             '[app]\nname = "../../../home/nathan/apps/pokemon"\n[service]\nstart = "run"\n',
             repo_name="x",
@@ -288,7 +288,7 @@ def test_app_name_containing_path_traversal_is_rejected():
 
 
 def test_app_name_containing_forward_slash_is_rejected():
-    with pytest.raises(ConfigError, match="contains slashes"):
+    with pytest.raises(ConfigError, match="cannot be an app's name"):
         parse_config(
             '[app]\nname = "a/b"\n[service]\nstart = "run"\n',
             repo_name="x",
@@ -304,7 +304,7 @@ def test_app_name_of_exactly_parent_dir_is_rejected():
 
 
 def test_app_name_of_exactly_dot_is_rejected():
-    with pytest.raises(ConfigError, match=r"^\w"):  # Rejects '.'
+    with pytest.raises(ConfigError, match="cannot be an app's name"):  # Rejects '.'
         parse_config(
             '[app]\nname = "."\n[service]\nstart = "run"\n',
             repo_name="x",
@@ -312,7 +312,7 @@ def test_app_name_of_exactly_dot_is_rejected():
 
 
 def test_repo_name_containing_path_traversal_is_rejected():
-    with pytest.raises(ConfigError, match="contains slashes"):
+    with pytest.raises(ConfigError, match="cannot be an app's name"):
         parse_config(
             '[service]\nstart = "run"\n',
             repo_name="../../../etc",
@@ -333,22 +333,6 @@ def test_app_name_boggle_solver_is_accepted():
         repo_name="x",
     )
     assert c.name == "boggle-solver"
-
-
-def test_app_name_with_dot_is_accepted():
-    c = parse_config(
-        '[app]\nname = "my.app"\n[service]\nstart = "run"\n',
-        repo_name="x",
-    )
-    assert c.name == "my.app"
-
-
-def test_app_name_with_underscore_is_accepted():
-    c = parse_config(
-        '[app]\nname = "a_b"\n[service]\nstart = "run"\n',
-        repo_name="x",
-    )
-    assert c.name == "a_b"
 
 
 # --- CRITICAL 1: nginx.path and client_max_body_size are injection surfaces
@@ -494,17 +478,6 @@ def test_dev_start_as_non_string_is_rejected():
         )
 
 
-def test_sandbox_defaults_to_off():
-    c = parse_config('[service]\nstart = "run"\n', repo_name="x")
-    assert c.service.sandbox is False
-
-
-def test_sandbox_must_be_a_boolean():
-    # A security switch must not treat a typo like "yes" as a silent default.
-    with pytest.raises(ConfigError, match="service.sandbox"):
-        parse_config('[service]\nstart = "run"\nsandbox = "yes"\n', repo_name="x")
-
-
 EVERY_SERVICE_KEY = """
 [app]
 name = "x"
@@ -518,7 +491,6 @@ workdir = "server"
 start = "run"
 health_path = "/"
 port = 8151
-sandbox = true
 [nginx]
 path = "/x/"
 strip_prefix = false
@@ -840,7 +812,47 @@ def test_a_folder_must_be_text(key):
         parse_config(with_folder(key, "3"), repo_name="pokemon")
 
 
-@pytest.mark.parametrize("value", ["web/dist", "./out", "..data", "my folder"])
+@pytest.mark.parametrize("value", ["web/dist", "./out", "..data"])
 def test_an_ordinary_folder_is_kept_as_written(value):
     config = parse_config(with_folder("build.output", f'"{value}"'), repo_name="pokemon")
     assert config.build.output == value
+
+
+def test_sandbox_says_every_app_has_it_now():
+    with pytest.raises(ConfigError, match="every app now has its own user"):
+        parse_config('[service]\nstart = "run"\nsandbox = true\n', repo_name="x")
+
+
+@pytest.mark.parametrize("key", ["paths", "sqlite"])
+@pytest.mark.parametrize(
+    "value",
+    ["/blog", "data/x.db", "$NPD_DATA_DIR/../other", "$NPD_DATA_DIR-other", "x/$NPD_DATA_DIR", "", "@"],
+)
+def test_only_the_data_folder_can_be_backed_up(key, value):
+    with pytest.raises(ConfigError, match=f"backup.{key} .*only folder an app can write to"):
+        parse_config(f'[service]\nstart = "run"\n[backup]\n{key} = ["{value}"]\n', repo_name="x")
+
+
+@pytest.mark.parametrize("value", ["$NPD_DATA_DIR", "${NPD_DATA_DIR}/a/b.db", "$NPD_DATA_DIR/"])
+def test_the_data_folder_and_what_is_in_it_can_be_backed_up(value):
+    toml = f'[service]\nstart = "run"\n[backup]\npaths = ["{value}"]\n'
+    assert parse_config(toml, repo_name="x").backup.paths == (value,)
+
+
+@pytest.mark.parametrize("table", ["env", "secrets"])
+@pytest.mark.parametrize("key", ["A B", "A=B", "1A", "A-B", "A\\nB", ""])
+def test_a_variable_needs_a_name_systemd_can_read(table, key):
+    with pytest.raises(ConfigError, match="not a valid environment variable name"):
+        parse_config(f'[service]\nstart = "run"\n[{table}]\n"{key}" = "x"\n', repo_name="x")
+
+
+@pytest.mark.parametrize("value", ["health", "@evil.com/", "/a b", "/a\\n"])
+def test_a_health_path_is_a_path(value):
+    with pytest.raises(ConfigError, match="service.health_path must start with"):
+        parse_config(f'[service]\nstart = "run"\nhealth_path = "{value}"\n', repo_name="x")
+
+
+@pytest.mark.parametrize("step", ["echo 'open", " "])
+def test_a_build_step_that_cannot_run_is_refused(step):
+    with pytest.raises(ConfigError, match="build"):
+        parse_config(f'[service]\nstart = "run"\n[build]\nsteps = ["{step}"]\n', repo_name="x")

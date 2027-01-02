@@ -1,0 +1,42 @@
+# Runs one app. The same file for every app; %i is the app's name.
+# To change a limit for one app: sudo systemctl edit npd-app@<app>
+[Unit]
+Description=npd app %i
+After=network.target
+StartLimitIntervalSec=0
+
+[Service]
+User=npd-%i
+UMask=0077
+CacheDirectory=npd/%i
+CacheDirectoryMode=0700
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=HOME=/var/cache/npd/%i
+Environment=UV_PYTHON_INSTALL_DIR=/opt/npd/python UV_PYTHON_DOWNLOADS=never
+WorkingDirectory=/srv/npd/apps/%i/current/code
+# systemd reads these as root, so the app can't read the secrets file itself.
+EnvironmentFile=/srv/npd/apps/%i/current/settings
+EnvironmentFile=-/srv/npd/apps/%i/secrets
+ExecStart=/bin/bash /srv/npd/apps/%i/current/start
+Restart=always
+RestartSec=1
+
+# The app can write to its data and its cache, and nowhere else.
+ProtectSystem=strict
+ReadWritePaths=/srv/npd/data/%i
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+NoNewPrivileges=yes
+
+MemoryMax=30%
+TasksMax=256
+CPUQuota=100%
+
+[Install]
+WantedBy=multi-user.target

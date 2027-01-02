@@ -1,0 +1,40 @@
+# Builds one app's release. npd writes what to run in the release's `build` file, and
+# points `building` at the release. %i is the app's name.
+[Unit]
+Description=npd build %i
+
+[Service]
+Type=oneshot
+User=npdb-%i
+UMask=0022
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=HOME=/srv/npd/cache/%i
+Environment=UV_CACHE_DIR=/srv/npd/cache/%i/uv UV_PYTHON_INSTALL_DIR=/opt/npd/python UV_PYTHON_DOWNLOADS=never
+# A file linked from the cache would be shared with the live release, and a later build
+# could change it. The cache is also a separate mount here, where a link can't be made.
+Environment=UV_LINK_MODE=copy npm_config_package_import_method=copy
+ExecStart=/bin/bash /srv/npd/apps/%i/building/build
+
+# The build can write to the new release's code and the download cache. This is what
+# keeps it from changing older releases, which its user also owns.
+ProtectSystem=strict
+ReadWritePaths=/srv/npd/apps/%i/building/code /srv/npd/cache/%i
+InaccessiblePaths=-/srv/npd/data -/srv/npd/work -/srv/npd/state
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+NoNewPrivileges=yes
+
+# Stopped before it slows down the running apps.
+MemoryMax=50%
+TasksMax=1024
+CPUQuota=200%
+CPUWeight=20
+IOWeight=20
+OOMScoreAdjust=1000
+TimeoutStartSec=15min
