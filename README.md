@@ -37,7 +37,7 @@ deploy. Dokku, Kamal and Coolify are better choices if you need those, or a web 
 
 ## Server setup
 
-You need Python 3.11 or newer, [`uv`](https://docs.astral.sh/uv/), git, systemd and
+You need Python 3.12 or newer, [`uv`](https://docs.astral.sh/uv/), git, systemd and
 nginx. npd has no other dependencies.
 
 1. Install npd as the user your apps will run as:

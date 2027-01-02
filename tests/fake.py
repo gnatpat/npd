@@ -2,7 +2,9 @@
 of systemd as far as one user can: builds really run, and files really move. An app
 "runs" if its service was last started with a release that has no file `broken`."""
 
+import json
 import os
+import shutil
 import subprocess
 from contextlib import nullcontext
 from pathlib import Path
@@ -35,6 +37,7 @@ class FakeServer(RealRunner):
         self.enabled: set[str] = set()
         self.served: dict[str, str] = {}  # nginx's files as last loaded
         self.nginx_problem = None  # a function from the files' text to an error
+        self.restic = None  # a function from the arguments to an answer, or the real one
         self.kill_at: int | None = None  # which npd-root request stops npd
         monkeypatch.setattr(Address, "url", property(lambda a: str(self.origins / a.name)))
         monkeypatch.setattr(releases, "wait_healthy", self._answers)
@@ -87,6 +90,8 @@ class FakeServer(RealRunner):
         if argv[:3] == ["sudo", "-n", "-u"]:
             assert argv[3].startswith(("npd-", "npdb-"))
             argv = argv[argv.index("--") + 1 :]
+        if argv[0] == "restic" and self.restic:
+            return self.restic(argv[1:], env)
         assert argv[0] not in ("sudo", "systemctl", "journalctl")
         return super().run(argv, cwd=cwd, env=env, check=check, input=input)
 
@@ -140,3 +145,33 @@ class FakeServer(RealRunner):
             if release.port == port:
                 return not (release.code / "broken").exists()
         return False
+
+
+class FakeRestic:
+    """Keeps each snapshot as a copy of its files. `fail` names the command that fails."""
+
+    def __init__(self, folder: Path):
+        self.folder, self.calls, self.envs, self.fail = folder, [], [], None
+        self.repositories: dict[str, list[Path]] = {}
+
+    def __call__(self, argv, env):
+        self.calls.append(argv)
+        self.envs.append(env)
+        code, out, where = 0, "", env["RESTIC_REPOSITORY"]
+        if argv[0] == self.fail or (where not in self.repositories and argv[0] != "init"):
+            code = 1
+        elif argv[0] == "init":
+            self.repositories[where] = []
+        elif argv[0] == "backup":
+            snapshot = self.folder / str(len(self.calls))
+            source = Path(argv[-1])
+            shutil.copytree(source, snapshot / source.relative_to("/"), symlinks=True)
+            self.repositories[where].append(snapshot)
+        elif argv[0] == "restore":
+            snapshot = self.repositories[where][-1]
+            shutil.copytree(snapshot, argv[argv.index("--target") + 1], symlinks=True, dirs_exist_ok=True)
+        elif argv[0] == "snapshots":
+            times = [f"2027-01-0{i}T03:15:00.123456789Z" for i in range(1, 9)]
+            found = zip(self.repositories[where], times)
+            out = json.dumps([{"short_id": f"abc{p.name}", "time": t} for p, t in found])
+        return subprocess.CompletedProcess(argv, code, stdout=out, stderr="no network" if code else "")

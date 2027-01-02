@@ -292,6 +292,8 @@ def switch(to: Release, server: Server) -> bool:
     running."""
     app, paths = to.app, server.paths
     previous = live(app, server)
+    if previous and previous.id == to.id:
+        previous = None  # the same build with new settings, so there is nothing to go back to
     # Before anything changes, and on disk before this returns.
     envfile.write_atomically(paths.unfinished(app), previous.id if previous else "")
     try:

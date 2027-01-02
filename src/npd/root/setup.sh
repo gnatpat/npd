@@ -9,8 +9,8 @@ set -euo pipefail
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 source=git+https://github.com/gnatpat/npd
-allow='' site='' laptop_key='' deploy_key='' pythons='3.12 3.13'
-usage() { sed -n '2,7s/^# \{0,1\}//p' "$0"; echo "  --source <npd to install>  --pythons '3.12 3.13'"; exit 2; }
+allow='' site='' laptop_key='' deploy_key='' pythons='3.12 3.13 3.14'
+usage() { sed -n '2,7s/^# \{0,1\}//p' "$0"; echo "  --source <npd to install>  --pythons '3.12 3.13 3.14'"; exit 2; }
 while [ $# -gt 0 ]; do
   [ $# -ge 2 ] || usage
   case $1 in

@@ -40,8 +40,10 @@ def _walk(path: Path):
             yield from _walk(child)
 
 
-def _copy(source: Path, target: Path, *, skip: set[Path] = frozenset(), share: bool = False) -> None:
-    """Copy a tree, keeping links as links. `share` lets the target's group read it."""
+def _copy(source: Path, target: Path, *, skip: set[Path] = frozenset(), share: bool) -> None:
+    """Copy a tree, keeping links as links. `share` lets the target's group read it,
+    and without that only its owner can, as in the data folder."""
+    allowed, added = (0o7777, 0o050) if share else (0o700, 0)
     if source in skip:
         return
     info = source.lstat()
@@ -51,11 +53,10 @@ def _copy(source: Path, target: Path, *, skip: set[Path] = frozenset(), share: b
         target.mkdir(exist_ok=True)
         for child in sorted(source.iterdir()):
             _copy(child, target / child.name, skip=skip, share=share)
-        os.chmod(target, stat.S_IMODE(info.st_mode) | 0o700 | (0o050 if share else 0))
+        os.chmod(target, stat.S_IMODE(info.st_mode) & allowed | 0o700 | added)
     elif stat.S_ISREG(info.st_mode):
         shutil.copy2(source, target)
-        if share:
-            os.chmod(target, stat.S_IMODE(info.st_mode) | 0o440)
+        os.chmod(target, stat.S_IMODE(info.st_mode) & allowed | 0o400 | added & 0o040)
     else:
         print(f"warning: {source} is not a file, folder or link, so it was left out", file=sys.stderr)
 
@@ -180,7 +181,7 @@ def swap(request: dict) -> dict:
             if any(_inside(path, done) for done in paths if done != path):
                 continue  # came with the folder it is in
             path.parent.mkdir(parents=True, exist_ok=True)
-            _copy(source, path)
+            _copy(source, path, share=False)
     except (OSError, Problem) as exc:
         raise Problem(
             f"stopped partway: {exc}"

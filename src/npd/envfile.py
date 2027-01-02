@@ -25,7 +25,8 @@ def dump(values: dict[str, str]) -> str:
             raise ValueError(
                 f"the value for {key} holds a line break, which a file of KEY=value lines cannot"
             )
-    return "".join(f'{key}="{_ESCAPED.sub(r"\\\1", values[key])}"\n' for key in sorted(values))
+    quoted = {key: _ESCAPED.sub(r"\\\1", value) for key, value in values.items()}
+    return "".join(f'{key}="{quoted[key]}"\n' for key in sorted(quoted))
 
 
 def load(text: str) -> dict[str, str]:

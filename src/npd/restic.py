@@ -12,9 +12,9 @@ import json
 import os
 import subprocess
 
+from npd import envfile
 from npd.paths import Paths
 from npd.runner import Runner
-from npd.secrets import read_env_file
 
 _REQUIRED = ("NPD_BACKUP_REPOSITORY", "RESTIC_PASSWORD")
 # Inherited settings that would change which repository or credentials restic
@@ -32,9 +32,9 @@ class ResticFailed(Exception):
 
 def restic_env(app: str, paths: Paths) -> dict[str, str]:
     """The environment restic runs with for this app: the invoking
-    environment (PATH, HOME for restic's cache) minus any RESTIC_*/AWS_*
+    environment minus any RESTIC_*/AWS_*
     settings, plus backup.env, pointed at this app's own repository."""
-    values = read_env_file(paths.backup_env)
+    values = envfile.read(paths.backup_env)
     if not values:
         raise BackupNotSetUp(
             f"backups are not set up on this server ({paths.backup_env} is missing "
@@ -49,6 +49,7 @@ def restic_env(app: str, paths: Paths) -> dict[str, str]:
     env.update(values)
     # One repository per app, so a prune, a restore or a stuck lock on one
     # app never touches another.
+    env["RESTIC_CACHE_DIR"] = str(paths.state / "restic-cache")
     env["RESTIC_REPOSITORY"] = f"{values['NPD_BACKUP_REPOSITORY'].rstrip('/')}/{app}"
     return env
 
