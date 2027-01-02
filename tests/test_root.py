@@ -126,3 +126,20 @@ def test_only_systemd_py_asks_anything_of_systemd_and_nginx():
     for file in Path(npd.__file__).parent.glob("*.py"):
         called = re.search(r'"(systemctl|journalctl|\S*/npd-root)"', file.read_text())
         assert bool(called) == (file.name == "systemd.py"), file.name
+
+
+def test_a_folder_s_group_is_passed_on_with_chmod_as_some_mkdirs_cannot():
+    """mkdir -m 2755 makes a 755 folder on Ubuntu 26.04, and then no build can start."""
+    script = (ROOT / "npd-make-users").read_text()
+    code = "\n".join(line for line in script.splitlines() if not line.startswith("#"))
+    assert "chmod 2755" in code
+    assert "mkdir -m" not in code
+
+
+@pytest.mark.parametrize("name", ["npd-app@.service", "npd-build@.service"])
+def test_tar_works_in_a_build_and_an_app(name):
+    """RestrictSUIDSGID refuses openat2, which Ubuntu 26.04's tar needs to unpack a
+    folder. A setuid file gains nothing without it: NoNewPrivileges ignores them, and
+    no other app can reach the folders this one can write in."""
+    assert "RestrictSUIDSGID=yes" not in unit(name)
+    assert "NoNewPrivileges=yes" in unit(name).splitlines()

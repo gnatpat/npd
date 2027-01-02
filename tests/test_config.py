@@ -158,9 +158,11 @@ def test_nginx_path_must_be_absolute():
         )
 
 
-def test_start_command_may_not_contain_a_single_quote():
-    with pytest.raises(ConfigError, match="single quote"):
-        parse_config("""[service]\nstart = "echo 'hi'"\n""", repo_name="x")
+def test_a_start_command_may_quote_as_a_shell_does():
+    toml = """[service]\nstart = "sh -c 'a; b'"\n[dev]\nstart = "sh -c 'c; d'"\n"""
+    config = parse_config(toml, repo_name="x")
+    assert config.service.start == "sh -c 'a; b'"
+    assert config.dev_start == "sh -c 'c; d'"
 
 
 def test_unknown_app_type_is_rejected():
@@ -455,17 +457,6 @@ def test_non_string_app_name_is_rejected():
     with pytest.raises(ConfigError, match="app.name"):
         parse_config(
             '[app]\nname = 123\n[service]\nstart = "run"\n',
-            repo_name="x",
-        )
-
-
-# --- MINOR 2: dev.start gets the same validation as service.start
-
-
-def test_dev_start_with_single_quote_is_rejected():
-    with pytest.raises(ConfigError, match="single quote"):
-        parse_config(
-            '[service]\nstart = "run"\n[dev]\nstart = "echo \'hi\'"\n',
             repo_name="x",
         )
 

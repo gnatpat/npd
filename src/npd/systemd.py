@@ -56,9 +56,15 @@ def stop_and_disable(unit: str, *, runner: Runner) -> None:
 
 def state(unit: str, *, runner: Runner) -> str:
     """"active", "failed" and so on, in systemd's words."""
-    # check=False: is-active fails for every state but "active".
-    result = runner.run(["systemctl", "is-active", unit], check=False)
-    return (result.stdout or "").strip() or "unknown"
+    for attempt in range(20):
+        if attempt:
+            time.sleep(0.5)
+        # check=False: is-active fails for every state but "active".
+        answer = (runner.run(["systemctl", "is-active", unit], check=False).stdout or "").strip()
+        if answer:
+            return answer
+        # systemd doesn't answer for a moment while Ubuntu updates it.
+    return "unknown"
 
 
 def run_build(app: str, *, runner: Runner) -> bool:

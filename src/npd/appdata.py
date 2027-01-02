@@ -43,7 +43,7 @@ def _walk(path: Path):
 def _copy(source: Path, target: Path, *, skip: set[Path] = frozenset(), share: bool) -> None:
     """Copy a tree, keeping links as links. `share` lets the target's group read it,
     and without that only its owner can, as in the data folder."""
-    allowed, added = (0o7777, 0o050) if share else (0o700, 0)
+    allowed, added = (0o7777, 0o040) if share else (0o700, 0)
     if source in skip:
         return
     info = source.lstat()
@@ -53,10 +53,13 @@ def _copy(source: Path, target: Path, *, skip: set[Path] = frozenset(), share: b
         target.mkdir(exist_ok=True)
         for child in sorted(source.iterdir()):
             _copy(child, target / child.name, skip=skip, share=share)
-        os.chmod(target, stat.S_IMODE(info.st_mode) & allowed | 0o700 | added)
+        # A shared folder is right as it was made, and passes its group on to what is
+        # put in it later. chmod would end that: this user isn't in the group.
+        if not share:
+            os.chmod(target, 0o700)
     elif stat.S_ISREG(info.st_mode):
         shutil.copy2(source, target)
-        os.chmod(target, stat.S_IMODE(info.st_mode) & allowed | 0o400 | added & 0o040)
+        os.chmod(target, stat.S_IMODE(info.st_mode) & allowed | 0o400 | added)
     else:
         print(f"warning: {source} is not a file, folder or link, so it was left out", file=sys.stderr)
 

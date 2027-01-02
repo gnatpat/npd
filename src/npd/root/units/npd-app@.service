@@ -31,7 +31,6 @@ ProtectProc=invisible
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
-RestrictSUIDSGID=yes
 NoNewPrivileges=yes
 
 MemoryMax=30%

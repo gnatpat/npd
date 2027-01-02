@@ -305,11 +305,6 @@ def parse_config(text: str, *, repo_name: str) -> AppConfig:
     dev_start = dev.get("start")
     if dev_start is not None:
         dev_start = _string(dev_start, "start", "dev")
-        if "'" in dev_start:
-            raise ConfigError(
-                "dev.start may not contain a single quote; it is embedded the same "
-                "way service.start is when it runs"
-            )
         invalid = _has_invalid_chars(dev_start)
         if invalid:
             raise ConfigError(f"dev.start contains {invalid}")
@@ -505,11 +500,6 @@ def _parse_service(raw: dict[str, Any] | None) -> ServiceConfig:
     if not start:
         raise ConfigError("service.start is required")
     start = _string(start, "start", "service")
-    if "'" in start:
-        raise ConfigError(
-            "service.start may not contain a single quote; it is embedded in the "
-            "unit's ExecStart as /bin/bash -c '...'"
-        )
     invalid = _has_invalid_chars(start)
     if invalid:
         raise ConfigError(f"service.start contains {invalid}")

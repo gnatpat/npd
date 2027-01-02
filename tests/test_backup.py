@@ -1,4 +1,5 @@
 import json
+import os
 import shutil
 import sqlite3
 import stat
@@ -6,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from npd import backup, envfile, restic
+from npd import appdata, backup, envfile, restic
 from npd.appdata import MANIFEST
 from npd.config import parse_config
 from tests.fake import FakeRestic, FakeServer
@@ -267,3 +268,19 @@ def test_setup_asks_again_for_a_url_that_every_app_would_share(fake, capsys):
     set_up(fake, "", "id", "key", "", "https://p/one", "https://p/{app}")
     assert envfile.read(fake.paths.backup_env)["NPD_BACKUP_SUCCESS_URL"] == "https://p/{app}"
     assert "{app}" in capsys.readouterr().err
+
+
+def test_every_folder_of_the_copy_passes_its_group_on(tmp_path, monkeypatch):
+    """The group is npd's. A database copied into a folder without it belongs to the
+    app alone, and npd can't read it to send it."""
+    # As Linux does for a user who isn't in the folder's group, as an app's is not.
+    chmod = os.chmod
+    monkeypatch.setattr(os, "chmod", lambda path, mode: chmod(path, mode & ~stat.S_ISGID))
+    data, to = tmp_path / "data", tmp_path / "copy"
+    (data / "sub").mkdir(parents=True)
+    make_db(data / "sub/coach.db")
+    to.mkdir()
+    chmod(to, 0o2770)
+    appdata.stage({"app": "coach", "data": str(data), "to": str(to), "paths": ["."], "sqlite": ["sub/coach.db"]})
+    for folder in (to / "data", to / "data/sub"):
+        assert folder.stat().st_mode & stat.S_ISGID, folder

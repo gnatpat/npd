@@ -370,6 +370,10 @@ def restart(app: str, server: Server) -> int:
     release = _live(app, server)
     if release.config.is_static:
         raise ValueError(f"{app} is static, so there is nothing to restart")
+    if server.paths.unfinished(app).exists():
+        # This restarts it too, and goes back if the new version doesn't answer.
+        releases.settle(app, server)
+        return 0 if releases.live(app, server) == release else 1
     systemd.restart(systemd.app_unit(app), runner=server.runner)
     print(f"{app}: restarted", flush=True)
     return 0 if releases.healthy(release, server) else 1
@@ -520,8 +524,9 @@ def remove(app: str, *, purge: bool, confirm: Callable[[str], bool], server: Ser
 
     for unit in (systemd.backup_timer(app), systemd.app_unit(app)):
         systemd.stop_and_disable(unit, runner=runner)
-    if systemd.state(systemd.app_unit(app), runner=runner) == "active":
-        raise ValueError(f"{app} is still running after it was told to stop, so nothing was removed")
+    # Anything else, and no answer, could mean it is still writing its data.
+    if systemd.state(systemd.app_unit(app), runner=runner) not in ("inactive", "failed"):
+        raise ValueError(f"{app} may still be running after it was told to stop, so nothing was removed")
     if releases.write_nginx(app, None, server):
         systemd.reload_nginx(runner=runner)
     print(f"{app}: offline", flush=True)

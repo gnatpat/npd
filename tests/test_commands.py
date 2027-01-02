@@ -269,6 +269,23 @@ def test_a_deploy_finishes_the_one_that_was_interrupted_first(fake):
     assert not fake.paths.unfinished("garden").exists()
 
 
+@pytest.mark.parametrize("broken, code", [(False, 0), (True, 1)])
+def test_a_restart_finishes_a_deploy_that_was_interrupted(fake, broken, code):
+    """It would otherwise leave an app down on a version that was never confirmed."""
+    good = commit(fake)
+    push(fake)
+    new = commit(fake, **({"broken": ""} if broken else {}))
+    fake.requests.clear()
+    fake.kill_at = 6  # at the restart
+    with pytest.raises(Killed):
+        push(fake)
+    fake.kill_at = None
+    assert commands.restart("garden", fake.server) == code
+    assert not fake.paths.unfinished("garden").exists()
+    assert live(fake) == (good if broken else new)
+    assert fake.running["garden"] == live(fake)[:12]
+
+
 def test_a_warning_reaches_the_top_of_the_run_on_github(fake, capsys, monkeypatch):
     commit(fake, BACKUP)
     push(fake)
@@ -495,7 +512,16 @@ def test_an_app_that_does_not_stop_is_not_removed(fake, monkeypatch):
     commit(fake)
     push(fake)
     monkeypatch.setattr(systemd, "stop_and_disable", lambda *a, **k: None)
-    with pytest.raises(ValueError, match="still running"):
+    with pytest.raises(ValueError, match="may still be running"):
+        remove(fake)
+    assert live(fake)
+
+
+def test_an_app_that_systemd_says_nothing_about_is_not_removed(fake, monkeypatch):
+    commit(fake)
+    push(fake)
+    monkeypatch.setattr(systemd, "state", lambda *a, **k: "unknown")
+    with pytest.raises(ValueError, match="may still be running"):
         remove(fake)
     assert live(fake)
 

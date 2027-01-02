@@ -27,7 +27,6 @@ ProtectProc=invisible
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
-RestrictSUIDSGID=yes
 NoNewPrivileges=yes
 
 # Stopped before it slows down the running apps.

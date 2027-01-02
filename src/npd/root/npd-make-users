@@ -33,9 +33,10 @@ usermod -aG "$run" www-data
 install -d -o npd -g "$run" -m 0750 "$root/apps/$app"
 # Everything made in `releases` gets the build user's group, which is how npd can let
 # the build user into a release. It is made with npd's rights and not root's: it goes
-# in a folder that npd owns, and could have swapped for a link.
+# in a folder that npd owns, and could have swapped for a link. Not `mkdir -m 2755`:
+# the mkdir of Ubuntu 26.04 leaves out the 2, which is what passes the group on.
 setpriv --reuid=npd --regid="$build" --clear-groups \
-  sh -c 'umask 022; [ -d "$1" ] || mkdir -m 2755 "$1"' sh "$root/apps/$app/releases"
+  sh -c 'umask 022; [ -d "$1" ] || mkdir "$1"; chmod 2755 "$1"' sh "$root/apps/$app/releases"
 install -d -o "$run" -g "$run" -m 0700 "$root/data/$app"
 install -d -o "$build" -g "$build" -m 0700 "$root/cache/$app"
 install -d -o "$run" -g npd -m 2770 "$root/work/$app"
