@@ -52,10 +52,9 @@ def test_the_workflow_passes_exactly_the_inputs_npds_own_workflow_needs():
     # The two live in different repositories once written, so keep them in step here.
     ours = (Path(__file__).parent.parent / WORKFLOW).read_text()
     inputs = ours.split("inputs:")[1].split("secrets:")[0]
-    required = re.findall(r"^      (\w+):$", inputs, re.M)
+    required = re.findall(r"^      (\w+):$(?=(?:\n {8}.*)*?\n {8}required: true)", inputs, re.M)
     text = starter_files("garden")[WORKFLOW]
-    assert re.findall(r"^      (\w+): ", text, re.M) == required == ["app", "server", "host_key"]
-    assert "      app: garden\n" in text
+    assert re.findall(r"^      (\w+): ", text, re.M) == required == ["server", "host_key"]
     assert f"      server: {settings.SERVER}\n" in text
     assert f"      host_key: {settings.HOST_KEY}\n" in text
     assert "    secrets: inherit\n" in text

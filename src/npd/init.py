@@ -9,8 +9,8 @@ from pathlib import Path
 
 from npd import settings
 from npd.config import parse_config
-from npd.gitrepo import github_slug
 from npd.paths import app_name_error
+from npd.repos import address_of_url
 from npd.runner import Runner
 from npd.starter import starter_files
 
@@ -33,6 +33,12 @@ def _check_github(runner: Runner) -> None:
             f"there is no deploy key at {settings.DEPLOY_KEY_FILE}; make one (see \"Deploy "
             "on push\" in npd's README), point NPD_DEPLOY_KEY_FILE at it, or pass --no-github"
         )
+
+
+def github_slug(url: str) -> str | None:
+    """owner/name from a git remote's URL, or None if it is not on GitHub."""
+    host, _, slug = (address_of_url(url) or "").partition("/")
+    return slug if host.lower() == "github.com" else None
 
 
 def _origin_slug(repo: Path, *, runner: Runner) -> str | None:
@@ -120,11 +126,5 @@ def init(
     )
     print(f"{name}: gave {slug} the deploy key", flush=True)
 
-    owner, repo_name = slug.split("/")
-    mine = owner.lower() == (settings.GITHUB_USER or "").lower()  # GitHub ignores case
-    source = repo_name if mine else f"git@github.com:{slug}.git"
-    print(
-        "next: build the app, commit and push it, then install it on the server:\n"
-        f"  ssh -t {settings.required('SERVER')} npd install {source}"
-    )
+    print("next: build the app, then commit and push it, which puts it online")
     return 0

@@ -65,10 +65,19 @@ def run_build(app: str, *, runner: Runner) -> bool:
     """Run the app's build to its end, showing its output as it happens. systemd
     runs it, so it goes on if whoever is watching goes away."""
     unit = build_unit(app)
-    _root("reset-failed", unit, runner=runner, check=False)
     log = ["journalctl", "-u", unit, "-o", "cat", "-n", "all", "--since", f"@{int(time.time())}", "-f"]
-    with runner.watch(log):
-        return _root("start", unit, runner=runner, check=False).returncode == 0
+    try:
+        with runner.watch(log):
+            return _root("start", unit, runner=runner, check=False).returncode == 0
+    except BaseException:  # someone pressed Ctrl-C
+        stop_build(app, runner=runner)
+        raise
+
+
+def stop_build(app: str, *, runner: Runner) -> None:
+    """Also a build that goes on because the npd that started it was killed."""
+    for verb in ("stop", "reset-failed"):
+        _root(verb, build_unit(app), runner=runner, check=False)
 
 
 def test_nginx(*, runner: Runner) -> str | None:

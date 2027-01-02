@@ -4,8 +4,7 @@ from pathlib import Path
 import pytest
 
 from npd.config import ConfigError
-from npd.gitrepo import github_slug
-from npd.init import init
+from npd.init import github_slug, init
 from npd.runner import RealRunner, RecordingRunner
 from npd.starter import starter_files
 
@@ -58,7 +57,7 @@ def test_a_new_app_gets_a_folder_with_git_and_every_starting_file(work, capsys):
     for path, text in starter_files("garden").items():
         assert (work / "garden" / path).read_text() == text
     assert (work / "garden/.git/HEAD").read_text() == "ref: refs/heads/main\n"
-    assert "npd install garden" in capsys.readouterr().out
+    assert "push it, which puts it online" in capsys.readouterr().out
 
 
 def test_a_new_app_can_be_a_static_site(work):
@@ -168,13 +167,11 @@ def test_an_existing_repo_gets_only_what_it_is_missing(work, capsys):
     init(None, cwd=repo, runner=runner)
     assert (repo / "npd.toml").read_text() == toml
     assert (repo / "CLAUDE.md").read_text() == "mine"
-    # The name npd.toml gives, not the folder's.
-    assert "app: allotment\n" in (repo / ".github/workflows/deploy.yml").read_text()
     assert not runner.ran("repo create")
     assert runner.ran("secret set NPD_DEPLOY_KEY -R Someone/my-plot")
     out = capsys.readouterr().out
     assert "kept your CLAUDE.md, npd.toml" in out
-    assert "npd install my-plot" in out
+    assert "push it, which puts it online" in out
 
 
 def test_an_existing_repo_not_on_github_yet_gets_a_repo(work):
@@ -189,12 +186,6 @@ def test_an_existing_repo_hosted_elsewhere_is_refused_unchanged(work):
     with pytest.raises(ValueError, match="not on GitHub.*--no-github"):
         init(None, cwd=repo, runner=GitHub())
     assert [p.name for p in repo.iterdir()] == [".git"]
-
-
-def test_someone_elses_repo_is_installed_by_its_full_address(work, capsys):
-    repo = existing_repo(work, origin="https://github.com/other/garden")
-    init(None, cwd=repo, runner=GitHub())
-    assert "npd install git@github.com:other/garden.git" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(

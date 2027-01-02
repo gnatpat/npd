@@ -2,22 +2,21 @@
 # default branch. Called from each app's repository; see "Deploy on push" and
 # "Checks" in the README.
 #
-# Nothing from the repository is sent to the server. The server's deploy key
-# is locked to `npd-deploy`, which only runs `npd update <app>`, and that
-# pulls the app from GitHub itself. The check job only decides whether that
-# happens: it runs the app's [check] steps here, and a failure stops the
-# deploy.
+# Nothing from the repository is sent to the server, only its address and the
+# commit. The deploy key is locked to `npd-deploy`, which fetches that commit from
+# GitHub itself. The check job only decides whether that happens: it runs the
+# app's [check] steps here, and a failure stops the deploy.
 name: npd deploy
 
 on:
   workflow_call:
     inputs:
       app:
-        description: The npd app name to update.
-        required: true
+        description: Not used any more; npd.toml has the app's name.
+        required: false
         type: string
       server:
-        description: SSH destination, e.g. nathan@example.com.
+        description: The server, e.g. npd@example.com. Always logs in as npd.
         required: true
         type: string
       host_key:
@@ -70,8 +69,7 @@ jobs:
 
   deploy:
     needs: check
-    # The github context is the caller's. Only its default branch deploys,
-    # matching the branch npd's clone tracks.
+    # The github context is the caller's. npd refuses any other branch too.
     if: >-
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
       && github.ref_name == github.event.repository.default_branch
@@ -80,12 +78,12 @@ jobs:
     permissions: {}
     # Queue, never cancel: a half-finished deploy is worse than a late one.
     concurrency:
-      group: npd-deploy-${{ inputs.app }}
+      group: npd-deploy-${{ github.repository }}
       cancel-in-progress: false
     steps:
-      - name: npd update ${{ inputs.app }}
+      - name: npd deploy
         env:
-          APP: ${{ inputs.app }}
+          REQUEST: github.com/${{ github.repository }} ${{ github.sha }}
           SERVER: ${{ inputs.server }}
           HOST_KEY: ${{ inputs.host_key }}
           DEPLOY_KEY: ${{ secrets.NPD_DEPLOY_KEY }}
@@ -98,4 +96,4 @@ jobs:
             -o BatchMode=yes \
             -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
-            "$SERVER" "$APP"
+            "npd@${SERVER#*@}" "$REQUEST"

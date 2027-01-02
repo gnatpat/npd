@@ -143,6 +143,7 @@ def build(app: str, commit: str, toml: str, archive, generate: list[str], server
     release = _release(app, commit[:ID_LENGTH], server)
     if release.complete:
         return release, {}
+    systemd.stop_build(app, runner=server.runner)
     delete(release, server)  # what a build that was stopped left
     user, folder = build_user(app), release.folder
     # It has the build user's group from `releases`, which lets that user in to make

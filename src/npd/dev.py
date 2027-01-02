@@ -5,11 +5,11 @@ import sys
 import threading
 from pathlib import Path
 
+from npd import envfile
 from npd.config import AppConfig
 from npd.paths import expand_data_dir, expand_public_url
 from npd.proxy import serve
 from npd.runner import Runner
-from npd.secrets import missing_secrets, read_env_file
 
 DEFAULT_DEV_PORT = 8000
 # Inside the checkout (gitignored by the app) so dev data never touches the
@@ -17,7 +17,7 @@ DEFAULT_DEV_PORT = 8000
 DEV_DATA_DIR = ".npd-data"
 
 
-class MissingSecrets(Exception):
+class MissingSecrets(ValueError):
     def __init__(self, names: list[str], descriptions: dict[str, str]):
         self.names = names
         detail = "\n".join(f"  {n} — {descriptions[n]}" for n in names)
@@ -32,7 +32,7 @@ def resolve_env(
 ) -> dict[str, str]:
     """The environment `npd dev` runs the app with. Fails up front when a
     declared secret has no value, rather than letting the app die confusingly."""
-    absent = missing_secrets(config.secrets, dotenv)
+    absent = [name for name in sorted(config.secrets) if not dotenv.get(name)]
     if absent:
         raise MissingSecrets(absent, {n: config.secrets[n].description for n in absent})
 
@@ -73,7 +73,7 @@ def run_dev(
     runner: Runner,
 ) -> int:
     """Run the app in the foreground. Returns the child's exit code."""
-    env = resolve_env(config, read_env_file(repo / ".env"), port=port, repo=repo, prefix=prefix)
+    env = resolve_env(config, envfile.read(repo / ".env"), port=port, repo=repo, prefix=prefix)
 
     if build and config.build:
         workdir = repo / config.build.workdir if config.build.workdir else repo
@@ -84,8 +84,7 @@ def run_dev(
             # tool should consume. runner.run (RealRunner) sets
             # capture_output=True, which would swallow it and leave the
             # terminal silent until a bare failure. Use subprocess.call
-            # directly, as commands._run_build does for the same reason,
-            # and raise CalledProcessError ourselves so a failed build step
+            # directly, and raise CalledProcessError ourselves so a failed build step
             # still stops `npd dev --build` instead of continuing on to
             # run the app against a half-built tree.
             returncode = subprocess.call(shlex.split(step), cwd=workdir, env=env)

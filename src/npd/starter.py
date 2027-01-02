@@ -15,8 +15,13 @@ _SERVICE_TOML = """\
 [app]
 name = "{name}"
 
+[build]
+# Runs for each release, in a folder of its own. The app can't write there once it
+# runs, so everything it needs is installed here.
+steps = ["uv sync --frozen --no-dev"]
+
 [service]
-start = "uv run uvicorn {module}.app:app --host 127.0.0.1 --port $PORT"
+start = "uv run --no-sync uvicorn {module}.app:app --host 127.0.0.1 --port $PORT"
 # Leave it open without a password, and have it read the database, so that a
 # 200 after a deploy proves the app can open it.
 health_path = "/health"
@@ -38,8 +43,8 @@ start = "uv run uvicorn {module}.app:app --reload --host 127.0.0.1 --port $PORT"
 
 # If the app keeps no data, delete [env] and [backup].
 [env]
-# $NPD_DATA_DIR is outside the clone, so a redeploy never touches it. Under
-# `npd dev` it is .npd-data/ in this repo.
+# $NPD_DATA_DIR is the one place the app can write, and a deploy never touches it.
+# Under `npd dev` it is .npd-data/ in this repo.
 DATABASE = "$NPD_DATA_DIR/{name}.db"
 
 [backup]
@@ -75,7 +80,6 @@ jobs:
   deploy:
     uses: gnatpat/npd/.github/workflows/deploy.yml@main
     with:
-      app: {name}
       server: {server}
       host_key: {host_key}
     secrets: inherit

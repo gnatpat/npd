@@ -1,13 +1,14 @@
 [project]
 name = "npd"
-version = "0.1.0"
-description = "Thin deployment tool for natpat.net"
+version = "0.2.0"
+description = "A small deploy tool for one server, with systemd and nginx"
 requires-python = ">=3.12"
 dependencies = []
 
 [project.scripts]
 npd = "npd.cli:main"
-npd-deploy = "npd.deploy_hook:main"
+npd-server = "npd.server_cli:main"
+npd-deploy = "npd.server_cli:deploy_main"
 
 [dependency-groups]
 dev = ["pytest>=8"]
