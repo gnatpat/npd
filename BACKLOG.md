@@ -37,6 +37,8 @@ Known bugs and ideas for npd itself, in no particular order within a section.
 
 - **Ask GitHub if a commit's checks passed.** A stolen deploy key can deploy a commit on
   the default branch whose checks failed.
+- **Newer versions of the actions in `deploy.yml`.** GitHub warns on each run that
+  `checkout@v4` and `setup-uv@v6` were made for Node.js 20.
 - **A limit on each app's disk use**, such as a filesystem quota for its user.
 
 ## Direction

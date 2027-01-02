@@ -60,8 +60,9 @@ with `sudo apt install nodejs npm`.
 npd fetches over https, so it can read public repositories already. For private ones it
 needs a token that can only read:
 
-1. On GitHub, make a fine-grained personal access token for the repositories you deploy,
-   with the "Contents" permission set to read-only.
+1. On GitHub, [make a fine-grained personal access token](https://github.com/settings/personal-access-tokens/new?name=npd-server&description=Lets+the+server+download+private+apps&contents=read)
+   for the repositories you deploy. Check that its "Contents" permission is read-only. Only
+   GitHub's website can make one.
 2. On the server, run `sudo nano /srv/npd/home/git-credentials` and put in it:
 
    ```
