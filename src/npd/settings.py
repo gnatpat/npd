@@ -27,11 +27,12 @@ _ACCEPTED = {
 }
 
 
-def parse_settings(text: str, keys: dict[str, type]) -> dict:
+def parse_settings(text: str, keys: dict[str, type], *, ignored: frozenset[str] = frozenset()) -> dict:
     try:
         raw = tomllib.loads(text)
     except tomllib.TOMLDecodeError as exc:
         raise SettingsError(f"not valid TOML: {exc}") from exc
+    raw = {key: value for key, value in raw.items() if key not in ignored}
     for key, value in raw.items():
         if key not in keys:
             raise SettingsError(f"unknown setting {key!r}; npd reads {', '.join(keys)}")
@@ -56,7 +57,7 @@ def updated(text: str, values: dict[str, str]) -> str:
         else:
             lines.append(line)
     result = "\n".join(lines) + "\n"
-    parse_settings(result, KEYS)  # before it replaces one that works
+    laptop_settings(result)  # before it replaces one that works
     return result
 
 
@@ -72,13 +73,24 @@ KEYS: dict[str, type] = {
     "host_key": str,
     "deploy_key_file": str,
 }
+# What npd 0.1 read from this file on the server as well, which has its own now.
+_MOVED = frozenset(
+    "user unit_path site_url systemctl port_range_start port_range_end etc_env_dir etc_systemd_dir "
+    "nginx_snippet_dir static_dir build_timeout data_root command etc_backup_unit_dir "
+    "backup_env_file backup_state_dir backup_warn_after_hours".split()
+)
+
+
+def laptop_settings(text: str) -> dict:
+    return parse_settings(text, KEYS, ignored=_MOVED)
+
 
 CONFIG_FILE = Path(os.environ.get("NPD_CONFIG_FILE") or Path.home() / ".config/npd/config.toml")
 # This runs at import, where an exception would be a traceback; cli.py reports it
 # before running any command.
 FILE_ERROR: str | None = None
 try:
-    _FILE = parse_settings(CONFIG_FILE.read_text(), KEYS)
+    _FILE = laptop_settings(CONFIG_FILE.read_text())
 except FileNotFoundError:
     _FILE = {}
 except (SettingsError, OSError, UnicodeDecodeError) as exc:

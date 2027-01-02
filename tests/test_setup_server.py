@@ -354,3 +354,17 @@ def test_what_the_server_has_is_read_from_one_answer():
     found = Found.parse('npd=0.2.0\nconfig=allowed_repos = ["github.com/me"] site_url = "https://x" \nfile=/a\n>b=c\n>\nfile=/d\n')
     assert found.setting("site_url") == "https://x" and found.setting("allowed_repos") == "github.com/me"
     assert found.nginx == {"/a": "b=c\n\n", "/d": ""}
+
+
+OLD = '# kept\ngithub_user = "me"\nsite_url = "https://example.com"\nbackup_warn_after_hours = 48\nserver = "me@example.com"\n'
+
+
+def test_settings_of_an_older_npd_that_moved_to_the_server_are_ignored():
+    """They shared one file, and refusing it would stop every command after an upgrade."""
+    assert settings.laptop_settings(OLD) == {"github_user": "me", "server": "me@example.com"}
+    assert settings.updated(OLD, {"server": "npd@new"}) == OLD.replace("me@example.com", "npd@new")
+
+
+def test_a_misspelt_setting_is_still_refused():
+    with pytest.raises(settings.SettingsError, match="unknown setting 'sever'"):
+        settings.laptop_settings('sever = "x"\n')
