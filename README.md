@@ -8,6 +8,7 @@ one doesn't start.
 
 This README covers setting npd up, deploying an app and looking after it. The
 reference is in [`npd.toml`](docs/npd-toml.md), [the server](docs/server.md),
+[setting up a new one](docs/new-server.md),
 [releases](docs/releases.md), [deploy on push](docs/deploy-on-push.md),
 [backups](docs/backups.md) and [settings](docs/settings.md).
 

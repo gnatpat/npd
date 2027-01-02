@@ -33,7 +33,8 @@ To take a laptop's access away, delete its line from `/srv/npd/home/.ssh/authori
 
 The setup installs git, nginx, restic, `uv` and three versions of Python. Anything else a build
 uses has to be installed by you, such as Node.js with `sudo apt install nodejs npm`. It doesn't
-set up a firewall, or change how you log in as root or yourself.
+set up a firewall, or change how you log in as root or yourself:
+[a new server](new-server.md) has those steps.
 
 ### nginx
 
