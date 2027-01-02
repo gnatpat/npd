@@ -12,13 +12,14 @@ umask 022 # whatever root's is: every app's user must be able to read npd and it
 
 source=git+https://github.com/gnatpat/npd
 allow='' site='' laptop_key='' deploy_key='' pythons='3.12 3.13 3.14'
-token_file='' token_expires='' new_site='' https='' replace_deploy_key=''
+token_file='' token_expires='' new_site='' https='' https_email='' replace_deploy_key=''
 usage() {
   sed -n '2,8s/^# \{0,1\}//p' "$0"
   cat <<'OPTIONS'
   --source <npd to install>        --pythons '3.12 3.13 3.14'
   --github-token-file <file>       --github-token-expires <2028-01-31 or never>
   --nginx-site <domain>            --https <domain>
+  --https-email <address or none>  for the certificate; --https agrees to Let's Encrypt's terms
   --replace-deploy-key yes
 OPTIONS
   exit 2
@@ -29,7 +30,7 @@ while [ $# -gt 0 ]; do
     --allow) allow=$2 ;; --site) site=$2 ;; --source) source=$2 ;; --pythons) pythons=$2 ;;
     --laptop-key) laptop_key=$(cat "$2") ;; --deploy-key) deploy_key=$(cat "$2") ;;
     --github-token-file) token_file=$2 ;; --github-token-expires) token_expires=$2 ;;
-    --nginx-site) new_site=$2 ;; --https) https=$2 ;; --replace-deploy-key) replace_deploy_key=$2 ;;
+    --nginx-site) new_site=$2 ;; --https) https=$2 ;; --https-email) https_email=$2 ;; --replace-deploy-key) replace_deploy_key=$2 ;;
     *) usage ;;
   esac
   shift 2
@@ -46,6 +47,10 @@ done
 for domain in "$new_site" "$https"; do
   [[ -z $domain || $domain =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || fail "not a domain: $domain"
 done
+if [ -n "$https" ]; then
+  [[ $https_email =~ ^(none|[^@[:space:]-][^@[:space:]]*@[^@[:space:]]+)$ ]] ||
+    fail "--https-email must be an email address, or none"
+fi
 for key in "$laptop_key" "$deploy_key"; do
   [[ -z $key || $key =~ ^(ssh-|ecdsa-|sk-)[^$'\n']*$ ]] ||
     fail "a key file must be one public key (.pub)"
@@ -70,45 +75,59 @@ if [ -n "$deploy_key" ] && [ "$replace_deploy_key" != yes ] && [ -e "$keys" ]; t
   fi
 fi
 
-step() { printf '\n== %s\n' "$*"; }
+log=/var/log/npd-setup.log
+install -m 0600 /dev/null "$log"
+step() { printf '  %s\n' "$*"; printf '\n== %s\n' "$*" >> "$log"; }
+# What a program prints goes in the log, and on the screen only if it fails.
+quietly() {
+  "$@" >> "$log" 2>&1 && return
+  printf '\nsetup.sh: this failed: %s\n' "$*" >&2
+  tail -n 30 "$log" >&2
+  echo "The whole log is in $log" >&2
+  exit 1
+}
+install_packages() {
+  quietly apt-get update -q
+  quietly env DEBIAN_FRONTEND=noninteractive apt-get install -y -q "$@"
+}
 
-step "Packages"
 missing=()
 for package in ca-certificates curl git nginx restic; do
   dpkg -s "$package" >/dev/null 2>&1 || missing+=("$package")
 done
 if [ ${#missing[@]} -gt 0 ]; then
-  apt-get update -q
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -q "${missing[@]}"
+  step "Installing ${missing[*]}"
+  install_packages "${missing[@]}"
 fi
 if [ ! -x /usr/local/bin/uv ]; then
-  curl -LsSf https://astral.sh/uv/install.sh |
-    env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh
+  step "Installing uv"
+  quietly bash -o pipefail -c 'curl -LsSf https://astral.sh/uv/install.sh |
+    env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh'
 fi
 
 # So that npd isn't replaced under a deploy. Only read, as npd owns what is in there.
 if [ -e /srv/npd/state/lock ]; then
   exec 9</srv/npd/state/lock
-  flock -n 9 || { echo "waiting for another npd command to finish…"; flock 9; }
+  flock -n 9 || { step "Waiting for another npd command to finish"; flock 9; }
 fi
 
-step "npd"
+step "Installing npd, and Python ${pythons// /, }"
 # Root's, so that nothing that takes over the npd user can change npd itself.
 install -d /opt/npd /opt/npd/python
-uv venv -q --clear --python /usr/bin/python3 /opt/npd/venv.new
-uv pip install -q --python /opt/npd/venv.new/bin/python "$source"
+quietly uv venv --clear --python /usr/bin/python3 /opt/npd/venv.new
+quietly uv pip install --python /opt/npd/venv.new/bin/python "$source"
 root_files=$(/opt/npd/venv.new/bin/python -I -c 'import npd, pathlib; print(pathlib.Path(npd.__file__).parent / "root")')
 # A Python environment keeps its own path, so it is made again in place once it is known to install.
-uv venv -q --clear --python /usr/bin/python3 /opt/npd/venv
-uv pip install -q --python /opt/npd/venv/bin/python "$source"
+quietly uv venv --clear --python /usr/bin/python3 /opt/npd/venv
+quietly uv pip install --python /opt/npd/venv/bin/python "$source"
 rm -rf /opt/npd/venv.new
 root_files=${root_files/venv.new/venv}
 ln -sfn /opt/npd/venv/bin/npd-server /usr/local/bin/npd-server
 ln -sfn /opt/npd/venv/bin/npd-deploy /usr/local/bin/npd-deploy
 # shellcheck disable=SC2086
-[ -z "$pythons" ] || UV_PYTHON_INSTALL_DIR=/opt/npd/python uv python install -q --no-bin $pythons
+[ -z "$pythons" ] || quietly env UV_PYTHON_INSTALL_DIR=/opt/npd/python uv python install --no-bin $pythons
 
-step "Users and folders"
+step "Making npd's user and folders"
 getent group npd-apps >/dev/null || groupadd --system npd-apps
 # It needs a shell, as sshd uses one to run the command its keys are locked to.
 id -u npd >/dev/null 2>&1 ||
@@ -123,7 +142,7 @@ if [ ! -e /srv/npd/config.toml ]; then
   printf 'allowed_repos = ["%s"]\nsite_url = "%s"\n' "$allow" "$site" > /srv/npd/config.toml
 fi
 
-step "SSH keys"
+step "Adding the SSH keys"
 touch "$keys"
 add_key() { # the lines it replaces, the command it is locked to, other options, the key
   grep -vF -- "$1" "$keys" > "$keys.new" || true
@@ -137,7 +156,7 @@ add_key() { # the lines it replaces, the command it is locked to, other options,
   add_key 'command="/usr/local/bin/npd-deploy"' /usr/local/bin/npd-deploy '' "$deploy_key"
 chown root:npd "$keys"; chmod 0640 "$keys"
 
-step "Access to private repositories"
+[ -z "$token_file" ] || step "Saving the GitHub token"
 # npd can read this file and not change it.
 credentials=/srv/npd/home/git-credentials
 [ -e "$credentials" ] || install -m 0640 -g npd /dev/null "$credentials"
@@ -150,20 +169,19 @@ if [ -n "$token_file" ]; then
   sed -i -e '/^github_token_expires *=/d' -e '$a\' /srv/npd/config.toml # and ends its last line
   printf 'github_token_expires = "%s"\n' "$token_expires" >> /srv/npd/config.toml
 fi
-[ -s "$credentials" ] || echo "None yet: see \"Private repositories\" in npd's docs/server.md"
 
-step "Root's part"
+step "Installing npd's services"
 install -m 0755 "$root_files/npd-root" "$root_files/npd-make-users" /usr/local/sbin/
 install -m 0644 "$root_files"/units/* /etc/systemd/system/
-visudo -cqf "$root_files/sudoers"
+quietly visudo -cf "$root_files/sudoers"
 install -m 0440 "$root_files/sudoers" /etc/sudoers.d/npd
 systemctl daemon-reload
 
 if [ -n "$new_site" ]; then
-  step "A site for $new_site"
+  step "Making an nginx site for $new_site, in /etc/nginx/sites-available"
   site_file=/etc/nginx/sites-available/$new_site link=/etc/nginx/sites-enabled/$new_site
   if [ -e "$site_file" ] || [ -e "$link" ]; then
-    echo "$site_file is already there, so it was left alone"
+    step "It is already there, so it was left alone"
   else
     cat > "$site_file" <<NGINX
 # Made by npd's setup, and yours to change from now on.
@@ -183,21 +201,23 @@ NGINX
       exit 1
     fi
     systemctl reload nginx
-    echo "$site_file"
   fi
 fi
 
 if [ -n "$https" ]; then
-  step "https for $https"
+  step "Installing certbot"
+  missing=()
   for package in certbot python3-certbot-nginx; do
-    dpkg -s "$package" >/dev/null 2>&1 || DEBIAN_FRONTEND=noninteractive apt-get install -y -q "$package"
+    dpkg -s "$package" >/dev/null 2>&1 || missing+=("$package")
   done
-  certbot --nginx -d "$https"
+  [ ${#missing[@]} = 0 ] || install_packages "${missing[@]}"
+  step "Getting an https certificate for $https, which certbot also renews"
+  contact=(--register-unsafely-without-email)
+  [ "$https_email" = none ] || contact=(-m "$https_email" --no-eff-email)
+  quietly certbot --nginx --non-interactive --agree-tos --redirect --keep-until-expiring "${contact[@]}" -d "$https"
 fi
 
-step "Done"
 runuser -u npd -- /usr/local/bin/npd-server list >/dev/null
-echo "npd answers"
-grep -rqs 'npd\.d/\*\.conf' /etc/nginx/sites-enabled /etc/nginx/conf.d ||
-  echo "Add this inside your site's server { } block, then reload nginx:
-  include /etc/nginx/npd.d/*.conf;"
+# -R, as the sites there are links.
+grep -Rqs 'npd\.d/\*\.conf' /etc/nginx/sites-enabled /etc/nginx/conf.d ||
+  step "Your nginx site still needs this line, inside its server { } block: include /etc/nginx/npd.d/*.conf;"

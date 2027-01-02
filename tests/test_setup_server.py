@@ -290,7 +290,7 @@ def test_every_step_goes_to_the_server_it_was_given(world, monkeypatch):
     monkeypatch.setattr(settings, "SERVER", "npd@old.example.com")
     settings.CONFIG_FILE.parent.mkdir()
     settings.CONFIG_FILE.write_text('server = "npd@old.example.com"\n')
-    world.answers = {"Switch it": "n"}
+    world.answers = {"Send them to": ""}
     world.setup()
     assert not any("old.example.com" in word for argv in world.calls for word in argv)
     assert settings.CONFIG_FILE.read_text() == 'server = "npd@old.example.com"\n'
@@ -323,7 +323,14 @@ def test_https_waits_until_the_domain_points_at_the_server(world, monkeypatch):
         world.setup(https=True)
     assert world.written == {}
     where["example.com"] = "203.0.113.7"
-    assert option(world.setup(https=True), "--https") == "example.com"
+    world.answers = {"Let's Encrypt": "me@example.com"}
+    words = world.setup(https=True)
+    assert option(words, "--https") == "example.com" and option(words, "--https-email") == "me@example.com"
+    # Every question comes before the work starts, which is the only thing with a long wait.
+    world.files = {"/etc/nginx/sites-enabled/example.com": SITE % f"{LINE} ssl_certificate x;"}
+    world.questions.clear(), world.shown.clear()
+    assert "--https" not in world.setup(https=True)
+    assert not any("Let's Encrypt" in q for q in world.questions)
 
 
 def test_https_is_refused_for_an_ip_address(world):
@@ -368,3 +375,16 @@ def test_settings_of_an_older_npd_that_moved_to_the_server_are_ignored():
 def test_a_misspelt_setting_is_still_refused():
     with pytest.raises(settings.SettingsError, match="unknown setting 'sever'"):
         settings.laptop_settings('sever = "x"\n')
+
+
+def test_a_certificate_needs_no_email_address():
+    assert setup_server._ask_for_email("example.com", lambda *a: "") == "none"
+    answers = iter(["-x@y.com", "nonsense", "me@example.com"])
+    assert setup_server._ask_for_email("example.com", lambda *a: next(answers)) == "me@example.com"
+
+
+def test_commands_only_move_to_the_new_server_if_you_say_so(world, monkeypatch):
+    monkeypatch.setattr(settings, "SERVER", "npd@old.example.com")
+    world.answers = {"Send them to": "y"}
+    world.setup()
+    assert 'server = "npd@203.0.113.7"' in settings.CONFIG_FILE.read_text()

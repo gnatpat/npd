@@ -181,7 +181,7 @@ def test_setup_accepts_good_options_and_then_needs_root(tmp_path):
     (tmp_path / "token").write_text("github_pat_x\n")
     (tmp_path / "key.pub").write_text("ssh-ed25519 AAAA me\n")
     done = setup(
-        *FIRST, "--nginx-site", "example.com", "--https", "example.com",
+        *FIRST, "--nginx-site", "example.com", "--https", "example.com", "--https-email", "me@example.com",
         "--laptop-key", str(tmp_path / "key.pub"), "--deploy-key", str(tmp_path / "key.pub"),
         "--github-token-file", str(tmp_path / "token"), "--github-token-expires", "2028-01-31",
     )  # fmt: skip
@@ -192,3 +192,9 @@ def test_setup_accepts_good_options_and_then_needs_root(tmp_path):
 def test_setup_makes_files_everyone_can_read_whatever_roots_umask_is():
     """With 077, npd was installed where its own user couldn't run it."""
     assert "\numask 022" in (ROOT / "setup.sh").read_text().partition("step()")[0]
+
+
+@pytest.mark.parametrize("email", ["", "-x@y.com", "a b@c", "nonsense"])
+def test_setup_refuses_an_email_that_certbot_could_misread(email):
+    done = setup(*FIRST, "--https", "example.com", "--https-email", email)
+    assert done.returncode == 2 and "must be an email" in done.stderr

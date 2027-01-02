@@ -165,8 +165,8 @@ class Connection:
         self._runner.run(["scp", "-q", *self.options, "--", str(file), f"{self.login}:{path}"])
 
     def show(self, command: str) -> int:
-        """With a terminal, for sudo and certbot to ask on."""
-        return self._call(["ssh", "-t", *self.options, "--", str(self.login), command])
+        """With a terminal, for sudo to ask on. -q: without "Shared connection closed"."""
+        return self._call(["ssh", "-q", "-t", *self.options, "--", str(self.login), command])
 
     def close(self) -> None:
         self._runner.run(["ssh", *self.options, "-O", "exit", "--", str(self.login)], check=False)
@@ -200,7 +200,7 @@ def _laptop_key(named: str | None, login: Login, *, runner: Runner, call) -> Pat
     file = Path.home() / ".ssh/id_ed25519"
     if file.exists():
         raise ValueError(f"{file} has no {file.name}.pub beside it; `ssh-keygen -y -f {file}` prints it")
-    print(f"you have no ssh key yet, so this makes one, {file}", flush=True)
+    _say(f"You have no ssh key yet, so this makes one, {file}")
     if call(["ssh-keygen", "-t", "ed25519", "-f", str(file)]) != 0:
         raise ValueError("no key was made; nothing was changed")
     return Path(f"{file}.pub")
@@ -221,34 +221,54 @@ def _deploy_key(file: Path, *, runner: Runner) -> str:
 # --- asking -----------------------------------------------------------------
 
 
-def _yes(ask: Callable[..., str], question: str) -> bool:
-    return ask(f"{question} [Y/n] ").strip().lower() in ("", "y", "yes")
+def _say(text: str = "") -> None:
+    print(text, flush=True)
+
+
+def _yes(ask: Callable[..., str], question: str, *, default: bool = True) -> bool:
+    answer = ask(f"{question} [{'Y/n' if default else 'y/N'}] ").strip().lower()
+    return answer in ("y", "yes") or (default and not answer)
 
 
 def _ask_for_token(owner: str, ask, check, *, upgrade: bool) -> tuple[str, github_token.Checked] | None:
-    print(
-        "GitHub: to deploy private repositories, the server needs a read-only token.\n"
-        f"  Make one here: {github_token.NEW_TOKEN_URL}",
-        flush=True,
+    _say(
+        "\nGitHub token\n"
+        "  The server downloads your apps from GitHub, and needs a read-only token for private ones.\n"
+        f"  Make one here: {github_token.NEW_TOKEN_URL}"
     )
     while True:
         token = ask("  Paste it (it isn't shown), or press Enter to skip: ", secret=True).strip()
         if not token:
-            print(
-                "GitHub: the server's token, if it has one, was left as it is" if upgrade
-                else "GitHub: no token, so only public repositories can be deployed",
-                flush=True,
+            _say(
+                "  Skipped. If the server has a token, it was left as it is" if upgrade
+                else "  Skipped, so only public repositories can be deployed"
             )  # fmt: skip
             return None
         try:
             checked = check(token, owner)
         except (github_token.TokenRefused, OSError) as exc:
-            print(f"GitHub: {exc}", flush=True)
+            _say(f"  {exc}")
             continue
         many = "repository" if checked.private == 1 else "repositories"
         expires = "never expires" if checked.expires == "never" else f"expires on {checked.expires}"
-        print(f"GitHub: the token can read {checked.private} private {many}, and can't push. It {expires}", flush=True)
+        _say(f"  It can read {checked.private} private {many}, and can't push. It {expires}")
         return token, checked
+
+
+def _ask_for_email(host: str, ask) -> str:
+    """Of Let's Encrypt's own questions: its terms, and who to write to."""
+    _say(
+        "\nhttps certificate\n"
+        f"  The certificate for {host} comes from Let's Encrypt, which is free. It can write to you if\n"
+        "  something is wrong with it. Carrying on agrees to its terms: https://letsencrypt.org/repository/"
+    )
+    while True:
+        email = ask("  Your email address for Let's Encrypt, or press Enter for none: ").strip()
+        if not email:
+            return "none"
+        if re.fullmatch(r"[^@\s-][^@\s]*@[^@\s]+", email):
+            return email
+        _say("  That isn't an email address")
 
 
 def _points_here(host: str, login: Login, found: Found) -> bool:
@@ -346,7 +366,7 @@ def _setup(args, ssh: Connection, source, wheel, runner, ask, call, check_token)
     allowed = found.setting("allowed_repos")
     owner = allowed.partition("/")[2] if allowed else settings.GITHUB_USER
     while not owner:
-        owner = ask("your account on GitHub, whose repositories may be deployed: ").strip()
+        owner = ask("Your account on GitHub, whose repositories may be deployed: ").strip()
     if not re.fullmatch(r"[A-Za-z0-9-]+", owner):
         raise ValueError(f"{owner!r} is not the name of a GitHub account")
     if args.https:
@@ -366,17 +386,19 @@ def _setup(args, ssh: Connection, source, wheel, runner, ask, call, check_token)
         "the one the server has" if keep_deploy_key
         else str(deploy_file) + (" (already there)" if deploy_file.exists() else " (new)")
     )  # fmt: skip
+    secure = "ssl_certificate" in found.nginx.get(site_file or "", "")
+    get_certificate = args.https and not secure
     about_nginx = {
         "ready": f"{site_file} is ready",
         "no line": f"{site_file} needs a line, which you add later",
         "none": f"a new site for {host}",
     }[state]
-    if args.https:
-        about_nginx += ", and certbot sets up https in it"
-    elif site.startswith("https:") and "ssl_certificate" not in found.nginx.get(site_file or "", ""):
+    if get_certificate:
+        about_nginx += ", with https from Let's Encrypt"
+    elif site.startswith("https:") and not secure:
         about_nginx += ", without https (add --https once the domain points here)"
     theirs = found.values.get("npd")
-    print(
+    _say(
         f"\nThis will {'upgrade' if theirs else 'set up'} npd on {login} ({found.values.get('os')}):\n"
         f"  npd             {theirs + ' -> ' if theirs else ''}{version('npd')}, from {source}"
         + (", which will have root there" if args.source else "")
@@ -384,13 +406,11 @@ def _setup(args, ssh: Connection, source, wheel, runner, ask, call, check_token)
         f"  serves apps at  {site}\n"
         f"  your key        {laptop}\n"
         f"  GitHub's key    {about_deploy_key}\n"
-        f"  nginx           {about_nginx}",
-        flush=True,
+        f"  nginx           {about_nginx}"
     )
     if not _yes(ask, "Continue?"):
-        print("nothing was changed")
+        _say("Nothing was changed")
         return 1
-    print(flush=True)
 
     deploy_key = None if keep_deploy_key else _deploy_key(deploy_file, runner=runner)
     laptop_key = laptop.read_text().strip()
@@ -402,8 +422,9 @@ def _setup(args, ssh: Connection, source, wheel, runner, ask, call, check_token)
     token = None
     if not found.token or args.replace_github_token:
         token = _ask_for_token(owner, ask, check_token, upgrade=upgrade)
+    email = _ask_for_email(host, ask) if get_certificate else None
 
-    print("server: installing npd, its users and its services", flush=True)
+    _say(f"\nSetting up {login.host}")
     there = ssh.read("mktemp -d").strip()
     if not re.fullmatch(r"(/[A-Za-z0-9._-]+)*/tmp\.[A-Za-z0-9]+", there):  # it is deleted at the end
         raise ValueError(f"{login} gave no folder to copy the setup script to")
@@ -425,11 +446,11 @@ def _setup(args, ssh: Connection, source, wheel, runner, ask, call, check_token)
             options += ["--github-token-file", f"{there}/token", "--github-token-expires", token[1].expires]
         if state == "none":
             options += ["--nginx-site", host]
-        if args.https:
-            options += ["--https", host]
+        if email:
+            options += ["--https", host, "--https-email", email]
         sudo = [] if found.values.get("uid") == "0" else ["sudo"]
         if ssh.show(shlex.join([*sudo, "bash", f"{there}/setup.sh", *options])) != 0:
-            raise ValueError("the setup script stopped, as above; running this again carries on from there")
+            raise ValueError("the server isn't fully set up, as above; running this again carries on from there")
     finally:
         # It has the token in it.
         runner.run(["ssh", *ssh.options, "--", str(login), f"rm -rf -- {shlex.quote(there)}"], check=False)
@@ -439,28 +460,34 @@ def _setup(args, ssh: Connection, source, wheel, runner, ask, call, check_token)
     _save_settings(login, found, owner, deploy_file if deploy_key else None, ask)
 
     there_npd = [*npd, "-t", "--", f"npd@{login.host}"]
-    if not found.backups and _yes(ask, "backups: set them up now?"):
-        if call([*there_npd, "backup setup"]) != 0:
-            print("backups: not set up; `npd backup setup` does it later", flush=True)
+    if not found.backups:
+        _say(
+            "\nBackups\n"
+            "  npd can send an encrypted copy of each app's data to storage of yours, every night."
+        )
+        if not _yes(ask, "  Set that up now?") or call([*there_npd, "backup setup"]) != 0:
+            _say("  Not set up. `npd backup setup` does it later")
+    _say(f"\nDone. The apps on {login.host}, from `npd list`:")
     if call([*npd, "--", f"npd@{login.host}", "list"]) != 0:
         raise ValueError(f"the server is set up, but `npd list` doesn't answer as npd@{login.host}")
-    print(f"done: npd answers on {login.host}", flush=True)
+    if not upgrade:
+        _say("  none yet; `npd init <name>` starts one")
     return 0
 
 
 def _wait_for_line(ssh: Connection, host: str, file: str | None, ask) -> None:
-    print(
-        f"\nnginx: add this line to {file}, inside the server {{ }} block for {host}:\n\n"
+    _say(
+        f"\nYour nginx site\n"
+        f"  Add this line to {file} on the server, inside the server {{ }} block for {host}:\n\n"
         f"    {INCLUDE}\n\n"
-        "then run there: sudo nginx -t && sudo systemctl reload nginx",
-        flush=True,
+        "  then run there: sudo nginx -t && sudo systemctl reload nginx"
     )
-    while ask("Press Enter when it is done, or type `later`: ").strip().lower() != "later":
+    while ask("  Press Enter when it is done, or type `later`: ").strip().lower() != "later":
         if nginx_site(Found.parse(ssh.read(_LOOK)).nginx, host)[0] == "ready":
-            print("nginx: found it", flush=True)
+            _say("  Found it")
             return
-        print(f"nginx: the line isn't in {file} yet", flush=True)
-    print("nginx: your apps can't be reached until it is there", flush=True)
+        _say(f"  The line isn't in {file} yet")
+    _say("  Your apps can't be reached until it is there")
 
 
 def _save_settings(login: Login, found: Found, owner: str, deploy_file: Path | None, ask) -> None:
@@ -474,10 +501,14 @@ def _save_settings(login: Login, found: Found, owner: str, deploy_file: Path | N
         values["deploy_key_file"] = str(deploy_file)
     now = settings.SERVER
     if now and now.partition("@")[2] != login.host:
-        if not _yes(ask, f"laptop: `npd` talks to {now} now. Switch it to {server}?"):
+        _say(f"\nThis computer\n  npd commands that you run here go to {now} at the moment.")
+        if not _yes(ask, f"  Send them to {server} from now on?", default=False):
             file = file.parent / f"{login.host}.toml"
             settings.save(file, values)
-            print(f"laptop: still on {now}. For this one: NPD_CONFIG_FILE={file} npd list", flush=True)
+            _say(
+                f"  They still go to {now}. To run one on {login.host}, put this before it:\n"
+                f"    NPD_CONFIG_FILE={file} npd list"
+            )
             return
     settings.save(file, values)
-    print(f"laptop: saved the server in {file}", flush=True)
+    _say(f"\nnpd commands that you run here now go to {server}. That is saved in {file}")

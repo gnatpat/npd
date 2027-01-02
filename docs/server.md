@@ -16,9 +16,11 @@ $ npd setup-server root@203.0.113.7 --site https://example.com
 `--site` is where nginx serves your apps. npd shows what it will do and asks before changing
 anything. It then asks for [a GitHub token](#private-repositories), installs npd, and offers
 to set up [backups](backups.md#setup). It writes [the laptop's settings](settings.md) too. If
-they name another server, it asks before switching, and can save these in a file of their own.
+they name another server, your commands keep going there unless you say otherwise, and the new
+server's settings are saved in a file of their own.
 
 It can be stopped and run again at any point, and only asks for what is missing.
+What the installers print is in `/var/log/npd-setup.log` on the server, which only root can read.
 
 npd uses two keys from your laptop, and copies only their public halves:
 
@@ -45,7 +47,8 @@ include /etc/nginx/npd.d/*.conf;
 
 Once your domain points at the server, add `--https` to have
 [certbot](https://certbot.eff.org) get a certificate and change the site to use it. This is the
-one option that edits a site you wrote.
+one option that edits a site you wrote. The certificate comes from Let's Encrypt: npd asks for an
+email address for them, which is optional, and using `--https` agrees to their terms.
 
 ### By hand
 
