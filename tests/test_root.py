@@ -2,6 +2,7 @@
 
 import importlib.machinery
 import importlib.util
+import os
 import re
 import shutil
 import subprocess
@@ -143,3 +144,51 @@ def test_tar_works_in_a_build_and_an_app(name):
     no other app can reach the folders this one can write in."""
     assert "RestrictSUIDSGID=yes" not in unit(name)
     assert "NoNewPrivileges=yes" in unit(name).splitlines()
+
+
+def setup(*args):
+    """It checks what it is given before it checks for root, so it stops either way."""
+    return subprocess.run(["bash", ROOT / "setup.sh", *args], capture_output=True, text=True)
+
+
+FIRST = ["--allow", "github.com/me", "--site", "https://example.com"]
+
+
+@pytest.mark.parametrize("value", ["a\nb", "a;b", "{ }", "../x", "-x", "a b", "a/b"])
+@pytest.mark.parametrize("option", ["--nginx-site", "--https"])
+def test_setup_refuses_a_site_that_is_not_a_domain(option, value):
+    done = setup(*FIRST, option, value)
+    assert done.returncode == 2 and "not a domain" in done.stderr
+
+
+def test_setup_refuses_a_token_that_could_add_lines_and_does_not_show_it(tmp_path):
+    file = tmp_path / "token"
+    file.write_text("secret\nusername=evil\n")
+    done = setup(*FIRST, "--github-token-file", str(file), "--github-token-expires", "never")
+    assert done.returncode == 2 and "secret" not in done.stdout + done.stderr
+
+
+@pytest.mark.parametrize("expires", ["", "soon", '2028-01-01"\nx = "'])
+def test_setup_refuses_an_expiry_that_is_not_a_date(tmp_path, expires):
+    file = tmp_path / "token"
+    file.write_text("github_pat_x\n")
+    done = setup(*FIRST, "--github-token-file", str(file), "--github-token-expires", expires)
+    assert done.returncode == 2 and "must be a date" in done.stderr
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="would really set this computer up")
+def test_setup_accepts_good_options_and_then_needs_root(tmp_path):
+    (tmp_path / "token").write_text("github_pat_x\n")
+    (tmp_path / "key.pub").write_text("ssh-ed25519 AAAA me\n")
+    done = setup(
+        *FIRST, "--nginx-site", "example.com", "--https", "example.com",
+        "--laptop-key", str(tmp_path / "key.pub"), "--deploy-key", str(tmp_path / "key.pub"),
+        "--github-token-file", str(tmp_path / "token"), "--github-token-expires", "2028-01-31",
+    )  # fmt: skip
+    assert (done.returncode, done.stderr) == (1, "setup.sh: run it with sudo\n")
+    assert not (tmp_path / "token").exists()
+
+
+def test_setup_makes_files_everyone_can_read_whatever_roots_umask_is():
+    """With 077, npd was installed where its own user couldn't run it."""
+    assert "\numask 022" in (ROOT / "setup.sh").read_text().partition("step()")[0]

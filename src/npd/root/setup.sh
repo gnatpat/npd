@@ -1,5 +1,6 @@
 #!/bin/bash
-# Sets up a server for npd, or upgrades npd on one. Safe to run again.
+# Sets up a server for npd, or upgrades npd on one. Safe to run again. `npd
+# setup-server` copies it here and runs it, and it can also be run by hand.
 #
 #   sudo ./setup.sh --allow github.com/me --site https://example.com \
 #     --laptop-key laptop.pub --deploy-key npd_deploy.pub
@@ -7,31 +8,67 @@
 # Later runs need no options: they keep the settings and keys that are there.
 set -euo pipefail
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+umask 022 # whatever root's is: every app's user must be able to read npd and its Pythons
 
 source=git+https://github.com/gnatpat/npd
 allow='' site='' laptop_key='' deploy_key='' pythons='3.12 3.13 3.14'
-usage() { sed -n '2,7s/^# \{0,1\}//p' "$0"; echo "  --source <npd to install>  --pythons '3.12 3.13 3.14'"; exit 2; }
+token_file='' token_expires='' new_site='' https='' replace_deploy_key=''
+usage() {
+  sed -n '2,8s/^# \{0,1\}//p' "$0"
+  cat <<'OPTIONS'
+  --source <npd to install>        --pythons '3.12 3.13 3.14'
+  --github-token-file <file>       --github-token-expires <2028-01-31 or never>
+  --nginx-site <domain>            --https <domain>
+  --replace-deploy-key yes
+OPTIONS
+  exit 2
+}
 while [ $# -gt 0 ]; do
   [ $# -ge 2 ] || usage
   case $1 in
     --allow) allow=$2 ;; --site) site=$2 ;; --source) source=$2 ;; --pythons) pythons=$2 ;;
     --laptop-key) laptop_key=$(cat "$2") ;; --deploy-key) deploy_key=$(cat "$2") ;;
+    --github-token-file) token_file=$2 ;; --github-token-expires) token_expires=$2 ;;
+    --nginx-site) new_site=$2 ;; --https) https=$2 ;; --replace-deploy-key) replace_deploy_key=$2 ;;
     *) usage ;;
   esac
   shift 2
 done
-[ "$(id -u)" = 0 ] || { echo "setup.sh: run it with sudo" >&2; exit 1; }
+fail() { echo "setup.sh: $*" >&2; exit 2; }
+
 if [ ! -e /srv/npd/config.toml ] && { [ -z "$allow" ] || [ -z "$site" ]; }; then
-  echo "setup.sh: the first run needs --allow and --site" >&2; exit 2
+  fail "the first run needs --allow and --site"
 fi
 # These end up in files that are read as settings and as keys.
 for value in "$allow" "$site"; do
-  [[ $value =~ ^[A-Za-z0-9:/._-]*$ ]] || { echo "setup.sh: unexpected characters in $value" >&2; exit 2; }
+  [[ $value =~ ^[A-Za-z0-9:/._-]*$ ]] || fail "unexpected characters in $value"
+done
+for domain in "$new_site" "$https"; do
+  [[ -z $domain || $domain =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || fail "not a domain: $domain"
 done
 for key in "$laptop_key" "$deploy_key"; do
   [[ -z $key || $key =~ ^(ssh-|ecdsa-|sk-)[^$'\n']*$ ]] ||
-    { echo "setup.sh: a key file must be one public key (.pub)" >&2; exit 2; }
+    fail "a key file must be one public key (.pub)"
 done
+if [ -n "$token_file" ]; then
+  [[ $token_expires =~ ^(never|[0-9]{4}-[0-9]{2}-[0-9]{2})$ ]] || fail "--github-token-expires must be a date or never"
+  token=$(cat "$token_file")
+  rm -f -- "$token_file" # so that it isn't left behind if this is stopped
+  # Not quoted in the message: what is in there is a secret.
+  [[ $token =~ ^[A-Za-z0-9_]+$ ]] || fail "$token_file must hold a GitHub token and nothing else"
+fi
+[ "$(id -u)" = 0 ] || { echo "setup.sh: run it with sudo" >&2; exit 1; }
+
+keys=/srv/npd/home/.ssh/authorized_keys
+if [ -n "$deploy_key" ] && [ "$replace_deploy_key" != yes ] && [ -e "$keys" ]; then
+  # Checked first, so that refusing it changes nothing.
+  current=$(grep -F 'command="/usr/local/bin/npd-deploy"' "$keys" || true)
+  if [[ -n $current && $current != *"$(cut -d' ' -f1,2 <<<"$deploy_key")"* ]]; then
+    fail "this server has another deploy key, which your apps' repositories on GitHub hold. Use" \
+      "that one (~/.ssh/npd_deploy on the laptop it was made on), or add --replace-deploy-key" \
+      "and then give each repository the new one"
+  fi
+fi
 
 step() { printf '\n== %s\n' "$*"; }
 
@@ -47,6 +84,12 @@ fi
 if [ ! -x /usr/local/bin/uv ]; then
   curl -LsSf https://astral.sh/uv/install.sh |
     env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh
+fi
+
+# So that npd isn't replaced under a deploy. Only read, as npd owns what is in there.
+if [ -e /srv/npd/state/lock ]; then
+  exec 9</srv/npd/state/lock
+  flock -n 9 || { echo "waiting for another npd command to finish…"; flock 9; }
 fi
 
 step "npd"
@@ -81,16 +124,17 @@ if [ ! -e /srv/npd/config.toml ]; then
 fi
 
 step "SSH keys"
-keys=/srv/npd/home/.ssh/authorized_keys
 touch "$keys"
-lock_key() { # the command it is locked to, other options, the key
-  [ -n "$3" ] || return 0
-  grep -vF "command=\"$1\"" "$keys" > "$keys.new" || true
-  echo "restrict,$2command=\"$1\" $3" >> "$keys.new"
+add_key() { # the lines it replaces, the command it is locked to, other options, the key
+  grep -vF -- "$1" "$keys" > "$keys.new" || true
+  echo "restrict,$3command=\"$2\" $4" >> "$keys.new"
   mv "$keys.new" "$keys"
 }
-lock_key /usr/local/bin/npd-server pty, "$laptop_key"
-lock_key /usr/local/bin/npd-deploy '' "$deploy_key"
+# Beside those of other laptops. GitHub has only one.
+[ -z "$laptop_key" ] ||
+  add_key "$(cut -d' ' -f1,2 <<<"$laptop_key")" /usr/local/bin/npd-server pty, "$laptop_key"
+[ -z "$deploy_key" ] ||
+  add_key 'command="/usr/local/bin/npd-deploy"' /usr/local/bin/npd-deploy '' "$deploy_key"
 chown root:npd "$keys"; chmod 0640 "$keys"
 
 step "Access to private repositories"
@@ -101,6 +145,11 @@ cat > /srv/npd/home/.gitconfig <<'GIT'
 [credential "https://github.com"]
 	helper = "!f() { test \"$1\" = get && cat /srv/npd/home/git-credentials; }; f"
 GIT
+if [ -n "$token_file" ]; then
+  printf 'username=x-access-token\npassword=%s\n' "$token" > "$credentials"
+  sed -i -e '/^github_token_expires *=/d' -e '$a\' /srv/npd/config.toml # and ends its last line
+  printf 'github_token_expires = "%s"\n' "$token_expires" >> /srv/npd/config.toml
+fi
 [ -s "$credentials" ] || echo "None yet: see \"Private repositories\" in npd's docs/server.md"
 
 step "Root's part"
@@ -110,8 +159,45 @@ visudo -cqf "$root_files/sudoers"
 install -m 0440 "$root_files/sudoers" /etc/sudoers.d/npd
 systemctl daemon-reload
 
+if [ -n "$new_site" ]; then
+  step "A site for $new_site"
+  site_file=/etc/nginx/sites-available/$new_site link=/etc/nginx/sites-enabled/$new_site
+  if [ -e "$site_file" ] || [ -e "$link" ]; then
+    echo "$site_file is already there, so it was left alone"
+  else
+    cat > "$site_file" <<NGINX
+# Made by npd's setup, and yours to change from now on.
+server {
+	listen 80;
+	listen [::]:80;
+	server_name $new_site;
+
+	# Each app's part, which npd writes.
+	include /etc/nginx/npd.d/*.conf;
+}
+NGINX
+    ln -s "$site_file" "$link"
+    if ! nginx -t -q; then
+      rm "$link" "$site_file"
+      echo "setup.sh: nginx refused the new site, so it was taken away again" >&2
+      exit 1
+    fi
+    systemctl reload nginx
+    echo "$site_file"
+  fi
+fi
+
+if [ -n "$https" ]; then
+  step "https for $https"
+  for package in certbot python3-certbot-nginx; do
+    dpkg -s "$package" >/dev/null 2>&1 || DEBIAN_FRONTEND=noninteractive apt-get install -y -q "$package"
+  done
+  certbot --nginx -d "$https"
+fi
+
 step "Done"
-runuser -u npd -- /usr/local/bin/npd-server list
+runuser -u npd -- /usr/local/bin/npd-server list >/dev/null
+echo "npd answers"
 grep -rqs 'npd\.d/\*\.conf' /etc/nginx/sites-enabled /etc/nginx/conf.d ||
   echo "Add this inside your site's server { } block, then reload nginx:
   include /etc/nginx/npd.d/*.conf;"

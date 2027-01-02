@@ -1,6 +1,7 @@
 # Settings
 
-On your laptop, npd reads `~/.config/npd/config.toml`. The server has
+On your laptop, npd reads `~/.config/npd/config.toml`, which
+[`npd setup-server`](server.md#setup) writes. The server has
 [settings of its own](server.md#settings).
 
 ```toml
@@ -18,4 +19,5 @@ host_key = "example.com ssh-ed25519 AAAA…"
 
 Only `deploy_key_file` has a default. A command that needs a missing one says so, and an
 unknown name in the file is an error. An environment variable called `NPD_` and the name in
-capitals, such as `NPD_SERVER`, wins over the file.
+capitals, such as `NPD_SERVER`, wins over the file. `NPD_CONFIG_FILE`
+names another file, for a second server.

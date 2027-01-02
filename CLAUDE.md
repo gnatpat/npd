@@ -10,8 +10,8 @@ to infer from any single file.
 
 ## Shape
 
-Two commands in one package. `cli.py` is `npd`, on a laptop: it runs `init`, `dev` and
-`check`, and passes every other command over SSH to `server_cli.py`, which is `npd-server`
+Two commands in one package. `cli.py` is `npd`, on a laptop: it runs `init`, `dev`,
+`check` and `setup-server`, and passes every other command over SSH to `server_cli.py`, which is `npd-server`
 (and `npd-deploy`, all that GitHub's key can run). The server's half never reads the
 laptop's `settings.py`, and knows nothing about GitHub beyond `allowed_repos`.
 
@@ -21,7 +21,8 @@ be deployed, `commands.py` is the commands on top.
 
 `systemd.py` holds everything asked of systemd and nginx, and a test keeps it so. `root/`
 is what setup installs as root: `npd-root`, the service files every app shares, sudoers
-and `setup.sh`. A change there reaches a server only when someone runs setup again.
+and `setup.sh`. A change there reaches a server only when someone runs `npd setup-server` again
+(`setup_server.py`, which asks everything first and runs `setup.sh` once, so sudo asks once).
 
 - **Small dependencies only when the benefit clearly outweighs having one.**
   Python ≥3.12. None at runtime today (restic is an external

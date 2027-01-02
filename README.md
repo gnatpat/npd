@@ -36,16 +36,15 @@ database migrations or scheduled jobs other than the nightly backup. Dokku, Kama
 ## Setup
 
 npd is two commands. `npd` runs on your laptop, and passes anything about the server on to
-`npd-server` there over SSH. A script sets up the server:
+`npd-server` there over SSH. This sets up the server, from your laptop:
 
 ```console
-$ sudo bash setup.sh --allow github.com/me --site https://example.com \
-    --laptop-key laptop.pub --deploy-key npd_deploy.pub
+$ uv tool install git+https://github.com/gnatpat/npd
+$ npd setup-server root@203.0.113.7 --site https://example.com
 ```
 
-[The server page](docs/server.md#setup) has every step, including the keys and your
-laptop. [Backups](docs/backups.md#setup) need setting up once per server too, if you want
-them.
+[The server page](docs/server.md#setup) has what it does and what it needs. The same command
+upgrades npd on the server later.
 
 ## First app
 
@@ -102,7 +101,8 @@ npd secret set <app> <NAME>   ask for a secret and store it; --stdin reads a pip
 npd secret show <app>         print the secrets npd.toml says how to show
 npd remove <app> [--purge]    take it offline; --purge also deletes its data
 
-npd backup setup              once per server
+npd setup-server <login>      set up a server, or upgrade npd on one
+npd backup setup              once per server, if you skipped it there
 npd backup <app> [--dry-run]  back up now, or list what would be
 npd backup list <app>         the app's snapshots
 npd restore <app> [<snapshot>] [--to <folder>]

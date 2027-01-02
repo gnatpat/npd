@@ -1,85 +1,86 @@
 # Server
 
-npd's setup script prepares a server, and upgrades npd on one. This document covers
-running it, letting npd read private repositories, and what it puts where.
+`npd setup-server` prepares a server from your laptop, and upgrades npd on one. This
+document covers running it, letting npd read private repositories, and what it puts where.
 
-You need a server with systemd, nginx and Python 3.12 or newer, such as Ubuntu 24.04 or
-26.04, and a login on it that can use `sudo`.
+You need a server with systemd and Python 3.12 or newer, such as Ubuntu 24.04 or 26.04, and
+a login on it that is root or can use `sudo`. The root password of a new server is enough.
 
 ## Setup
 
-1. On your laptop, make the key that GitHub will use, and copy both public keys to the
-   server:
+```console
+$ uv tool install git+https://github.com/gnatpat/npd
+$ npd setup-server root@203.0.113.7 --site https://example.com
+```
 
-   ```console
-   $ ssh-keygen -t ed25519 -N "" -C npd-deploy -f ~/.ssh/npd_deploy
-   $ scp ~/.ssh/id_ed25519.pub me@example.com:laptop.pub
-   $ scp ~/.ssh/npd_deploy.pub me@example.com:
-   ```
+`--site` is where nginx serves your apps. npd shows what it will do and asks before changing
+anything. It then asks for [a GitHub token](#private-repositories), installs npd, and offers
+to set up [backups](backups.md#setup). It writes [the laptop's settings](settings.md) too. If
+they name another server, it asks before switching, and can save these in a file of their own.
 
-2. On the server, run the script:
+It can be stopped and run again at any point, and only asks for what is missing.
 
-   ```console
-   $ curl -fsSLO https://raw.githubusercontent.com/gnatpat/npd/main/src/npd/root/setup.sh
-   $ sudo bash setup.sh --allow github.com/me --site https://example.com \
-       --laptop-key laptop.pub --deploy-key npd_deploy.pub
-   ```
+npd uses two keys from your laptop, and copies only their public halves:
 
-   `--allow` is the account whose repositories may be deployed, and `--site` is where
-   nginx serves your apps.
+- **Yours**, which ends up able to run npd's commands and nothing else. It is the one `ssh`
+  would use, or the one you name with `--laptop-key`. Another laptop's key is added beside it
+- **GitHub's**, which can only ask for a deploy. It is `~/.ssh/npd_deploy`, which npd makes if
+  it isn't there, or the one you name with `--deploy-key`
 
-3. Add this line inside the `server { … }` block of your site, and reload nginx. npd
-   doesn't edit that file, because each app gets its own file in `npd.d/`.
+To take a laptop's access away, delete its line from `/srv/npd/home/.ssh/authorized_keys`.
 
-   ```nginx
-   include /etc/nginx/npd.d/*.conf;
-   ```
+The setup installs git, nginx, restic, `uv` and three versions of Python. Anything else a build
+uses has to be installed by you, such as Node.js with `sudo apt install nodejs npm`. It doesn't
+set up a firewall, or change how you log in as root or yourself.
 
-4. On your laptop, install npd and write `~/.config/npd/config.toml`. The host key is in
-   `/etc/ssh/ssh_host_ed25519_key.pub` on the server.
+### nginx
 
-   ```console
-   $ uv tool install git+https://github.com/gnatpat/npd
-   ```
+If no nginx site is for your address, npd makes one, which is yours to change from then on. It
+never edits one that is there. If yours is missing this line, npd waits while you add it inside
+the `server { … }` block:
 
-   ```toml
-   github_user = "me"
-   server = "npd@example.com"
-   host_key = "example.com ssh-ed25519 AAAA…"
-   ```
+```nginx
+include /etc/nginx/npd.d/*.conf;
+```
 
-`npd list` now answers, with no apps yet. [Backups](backups.md#setup) are set up
-separately.
+Once your domain points at the server, add `--https` to have
+[certbot](https://certbot.eff.org) get a certificate and change the site to use it. This is the
+one option that edits a site you wrote.
 
-The script installs git, nginx, restic, `uv` and three versions of Python (`--pythons`
-chooses others). Anything else a build uses has to be installed by you, such as Node.js
-with `sudo apt install nodejs npm`.
+### By hand
+
+The part that runs on the server is
+[one script](../src/npd/root/setup.sh), which you can also copy there and run yourself. Its first
+lines show how, and `bash setup.sh --help` lists every option, such as `--pythons` for other
+versions of Python.
 
 ## Private repositories
 
 npd fetches over https, so it can read public repositories already. For private ones it
-needs a token that can only read:
+needs a token that can only read, which `npd setup-server` asks for. Its link fills in GitHub's
+form, and you choose the repositories and the expiry date. npd checks that the token can read a
+private repository and can't push to it.
 
-1. On GitHub, [make a fine-grained personal access token](https://github.com/settings/personal-access-tokens/new?name=npd-server&description=Lets+the+server+download+private+apps&contents=read)
-   for the repositories you deploy. Check that its "Contents" permission is read-only. Only
-   GitHub's website can make one.
-2. On the server, run `sudo nano /srv/npd/home/git-credentials` and put in it:
+`npd list` warns you in the two weeks before the token expires. To replace it:
 
-   ```
-   username=me
-   password=github_pat_…
-   ```
+```console
+$ npd setup-server root@203.0.113.7 --replace-github-token
+```
 
-npd can read that file and not change it. When the token expires, deploys of private
-repositories fail until you replace it, and the running apps aren't affected.
+npd can read the token on the server, in `/srv/npd/home/git-credentials`, and not change it.
+After it expires, deploys of private repositories fail until you replace it, and the running
+apps aren't affected.
 
 ## Upgrades
 
-Run `setup.sh` again on the server, without options, and `uv tool upgrade npd` on your
-laptop. The script keeps your settings, keys and apps. `npd` warns when the two versions
-differ.
+```console
+$ uv tool upgrade npd
+$ npd setup-server root@203.0.113.7
+```
 
-Running apps keep the service file they started with until they next restart.
+`npd` warns when the laptop's version and the server's differ. An upgrade waits for a deploy that
+is running, and keeps your settings, keys and apps. It doesn't restart the apps, which keep the
+service file they started with until they next restart.
 
 ## Settings
 
@@ -91,6 +92,7 @@ The server's settings are in `/srv/npd/config.toml`:
 | `site_url` | Where nginx serves the apps, and the start of `$NPD_PUBLIC_URL` | set by `--site` |
 | `port_range_start`, `port_range_end` | The apps' ports; the end isn't used | `8200` and `8300` |
 | `backup_warn_after_hours` | How old a backup may be before npd warns | `48` |
+| `github_token_expires` | When `npd list` should warn about the GitHub token: a date, or `never` | set with the token |
 
 Each app gets at most 30% of the memory, 256 processes and one CPU, and a build gets half
 the memory, two CPUs and 15 minutes. You can change a limit for one app on the server:

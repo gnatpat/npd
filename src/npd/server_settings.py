@@ -13,6 +13,7 @@ KEYS: dict[str, type] = {
     "port_range_start": int,
     "port_range_end": int,
     "backup_warn_after_hours": float,
+    "github_token_expires": str,
 }
 
 
@@ -26,6 +27,8 @@ class ServerSettings:
     port_range_end: int = 8300  # exclusive
     # How old an app's last good backup may be before npd warns: two missed nights.
     backup_warn_after_hours: float = 48
+    # A date, like 2028-01-31, or "never". setup.sh writes it with the token.
+    github_token_expires: str = "never"
 
     @property
     def backup_warn_after(self) -> timedelta:
@@ -37,7 +40,7 @@ def load(file: Path) -> ServerSettings:
         raw = parse_settings(file.read_text(), KEYS)
     except FileNotFoundError:
         raise SettingsError(
-            f"{file} does not exist; npd's setup script makes it (see README.md)"
+            f"{file} does not exist; `npd setup-server` makes it"
         ) from None
     except (SettingsError, OSError, UnicodeDecodeError) as exc:
         raise SettingsError(f"{file}: {exc}") from exc

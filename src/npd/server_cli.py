@@ -5,6 +5,7 @@ npd-deploy, at the end, is all that GitHub's key can run."""
 
 import argparse
 import getpass
+import json
 import os
 import re
 import shlex
@@ -12,7 +13,7 @@ import signal
 import subprocess
 import sys
 from contextlib import nullcontext
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from importlib.metadata import version
 from pathlib import Path
 
@@ -88,7 +89,9 @@ def add_commands(sub) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="npd")
     parser.add_argument("--client-version", help=argparse.SUPPRESS)
-    add_commands(parser.add_subparsers(dest="command", required=True))
+    sub = parser.add_subparsers(dest="command", required=True)
+    add_commands(sub)
+    sub.add_parser("setup-status")  # for `npd setup-server`: what it needn't ask for
     return parser
 
 
@@ -175,7 +178,13 @@ def _dispatch(args: argparse.Namespace, server: Server) -> int:
             prompt = _prompt if sys.stdin.isatty() else None
             return commands.deploy(args.target, args.commit, push=False, prompt=prompt, server=server)
         case "list":
-            return _list(commands.list_apps(server, fetch=args.fetch))
+            code = _list(commands.list_apps(server, fetch=args.fetch))
+            warning = token_warning(server.settings.github_token_expires, date.today())
+            if warning:
+                print(f"warning: {warning}", file=sys.stderr, flush=True)
+            return code
+        case "setup-status":
+            return _setup_status(server)
         case "diff":
             return commands.diff(args.app, server)
         case "restart":
@@ -211,6 +220,31 @@ def _list(apps: list[commands.AppStatus]) -> int:
         )
         line += f"  ({app.behind} behind)" if app.behind else ""
         print(line + (f"  [{app.note}]" if app.note else ""))
+    return 0
+
+
+def token_warning(expires: str, today: date) -> str | None:
+    """Two weeks ahead, as nothing else shows it until a deploy can't read its repository."""
+    try:
+        day = date.fromisoformat(expires)
+    except ValueError:  # never, or something typed by hand
+        return None
+    if today < day - timedelta(days=14):
+        return None
+    when = f"expires on {day}" if today < day else f"expired on {day}"
+    return (
+        f"the server's GitHub token {when}, and private repositories can't be deployed without "
+        "one; run `npd setup-server <login> --replace-github-token`"
+    )
+
+
+def _setup_status(server: Server) -> int:
+    token = server.paths.root / "home/git-credentials"
+    found = {
+        "backups": server.paths.backup_env.exists(),
+        "token": token.exists() and token.stat().st_size > 0,
+    }
+    print(json.dumps(found))
     return 0
 
 
@@ -287,7 +321,8 @@ def main(argv: list[str] | None = None, *, server: Server | None = None) -> int:
     if args.client_version not in (None, VERSION):
         print(
             f"warning: npd is version {args.client_version} on your laptop and {VERSION} on the "
-            "server; update the older one (see README.md)",
+            "server; update the laptop's with `uv tool upgrade npd` and the server's with "
+            "`npd setup-server <login>`",
             file=sys.stderr, flush=True,
         )  # fmt: skip
     return report_errors(lambda: _run(args, server or _server()))

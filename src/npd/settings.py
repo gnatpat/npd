@@ -6,9 +6,13 @@ They are about a person, so none has a default: `required` says what to add when
 command needs one that isn't set.
 """
 
+import json
 import os
+import re
 import tomllib
 from pathlib import Path
+
+from npd import envfile
 
 
 class SettingsError(ValueError):
@@ -39,6 +43,27 @@ def parse_settings(text: str, keys: dict[str, type]) -> dict:
         if not good:
             raise SettingsError(f"{key} must be {what}, got {value!r}")
     return raw
+
+
+def updated(text: str, values: dict[str, str]) -> str:
+    """A settings file with these in it, and the rest as it was, comments too."""
+    lines = text.splitlines()
+    for key, value in values.items():
+        line = f"{key} = {json.dumps(value, ensure_ascii=False)}"
+        where = [n for n, old in enumerate(lines) if re.match(rf"\s*{key}\s*=", old)]
+        if where:
+            lines[where[0]] = line
+        else:
+            lines.append(line)
+    result = "\n".join(lines) + "\n"
+    parse_settings(result, KEYS)  # before it replaces one that works
+    return result
+
+
+def save(file: Path, values: dict[str, str]) -> None:
+    text = file.read_text() if file.exists() else ""
+    file.parent.mkdir(parents=True, exist_ok=True)
+    envfile.write_atomically(file, updated(text, values))
 
 
 KEYS: dict[str, type] = {

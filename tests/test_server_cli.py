@@ -1,9 +1,12 @@
 import io
+import json
 import os
 import signal
 import subprocess
 import sys
 import threading
+from dataclasses import replace
+from datetime import date
 
 import pytest
 
@@ -217,3 +220,35 @@ def test_looking_at_a_log_ends_with_the_connection():
     assert not server_cli._finishes_alone(args(["run", "garden", "x"]))
     assert server_cli._finishes_alone(args(["deploy", "garden"]))
     assert server_cli._finishes_alone(args(["backup", "garden"]))
+
+
+# --- what `npd setup-server` relies on
+
+
+@pytest.mark.parametrize(
+    "expires, says",
+    [("2028-01-31", "expires on 2028-01-31"), ("2028-01-17", "expired on"), ("2028-02-01", None),
+     ("never", None), ("soon", None)],
+)  # fmt: skip
+def test_the_github_token_is_warned_about_two_weeks_ahead(expires, says):
+    warning = server_cli.token_warning(expires, date(2028, 1, 17))
+    assert (says in warning and "--replace-github-token" in warning) if says else warning is None
+
+
+def test_list_warns_about_the_token_after_the_apps(fake, capsys):
+    fake.server = replace(fake.server, settings=replace(fake.server.settings, github_token_expires="2020-01-01"))
+    assert npd(fake, "list") == 0
+    assert "expired on 2020-01-01" in capsys.readouterr().err
+
+
+def test_setup_status_says_what_is_already_there(fake, capsys):
+    assert npd(fake, "setup-status") == 0
+    assert json.loads(capsys.readouterr().out) == {"backups": False, "token": False}
+    (fake.paths.root / "home").mkdir()
+    (fake.paths.root / "home/git-credentials").write_text("")
+    npd(fake, "setup-status")
+    assert json.loads(capsys.readouterr().out)["token"] is False
+    (fake.paths.root / "home/git-credentials").write_text("password=x\n")
+    fake.paths.backup_env.write_text("X=1\n")
+    npd(fake, "setup-status")
+    assert json.loads(capsys.readouterr().out) == {"backups": True, "token": True}
