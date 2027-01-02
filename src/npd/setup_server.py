@@ -470,8 +470,6 @@ def _setup(args, ssh: Connection, source, wheel, runner, ask, call, check_token)
     _say(f"\nDone. The apps on {login.host}, from `npd list`:")
     if call([*npd, "--", f"npd@{login.host}", "list"]) != 0:
         raise ValueError(f"the server is set up, but `npd list` doesn't answer as npd@{login.host}")
-    if not upgrade:
-        _say("  none yet; `npd init <name>` starts one")
     return 0
 
 

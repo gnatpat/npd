@@ -213,6 +213,8 @@ def _dispatch(args: argparse.Namespace, server: Server) -> int:
 
 
 def _list(apps: list[commands.AppStatus]) -> int:
+    if not apps:
+        print("No apps yet. `npd init <name>` starts one")
     for app in apps:
         line = (
             f"{app.name:<12} {app.port or '-':<6} {app.route or '-':<14} "

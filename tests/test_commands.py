@@ -3,7 +3,7 @@ import sys
 
 import pytest
 
-from npd import backup, commands, envfile, releases, systemd
+from npd import backup, commands, envfile, releases, server_cli, systemd
 from npd.config import ConfigError
 from npd.releases import DeployFailed
 from npd.repos import Refused
@@ -394,6 +394,11 @@ def test_list_says_what_is_live_and_how_far_behind_it_is(fake):
     [app] = commands.list_apps(fake.server, fetch=True)
     assert (app.name, app.port, app.route, app.active) == ("garden", 8200, "/garden/", "active")
     assert (app.commit, app.behind, app.note) == (id[:12], 1, None)
+
+
+def test_list_says_so_when_there_are_no_apps(capsys):
+    assert server_cli._list([]) == 0
+    assert capsys.readouterr().out == "No apps yet. `npd init <name>` starts one\n"
 
 
 def test_an_app_that_cannot_be_read_does_not_hide_the_others(fake):
