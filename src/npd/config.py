@@ -2,6 +2,7 @@ import re
 import shlex
 import tomllib
 from dataclasses import dataclass, field
+from pathlib import PurePosixPath
 from typing import Any
 
 from npd.paths import app_name_error, expand_public_url, uses_public_url
@@ -119,6 +120,24 @@ def _string(value: Any, key: str, where: str) -> str:
     """Validate that a value is a string, raising ConfigError if not."""
     if not isinstance(value, str):
         raise ConfigError(f"{where}.{key} must be a string, got {type(value).__name__}")
+    return value
+
+
+def _folder(raw: dict[str, Any], key: str, where: str) -> str:
+    """A folder in the repository, or "" for the top of it. npd builds paths and
+    a line of the systemd unit from it, and for a static app copies it to where
+    nginx serves it, so it must not reach anything else."""
+    value = _string(raw.get(key, ""), key, where)
+    invalid = _has_invalid_chars(value)
+    if invalid:
+        raise ConfigError(f"{where}.{key} contains {invalid}")
+    path = PurePosixPath(value)
+    if path.is_absolute() or ".." in path.parts:
+        raise ConfigError(
+            f"{where}.{key} is {value!r}, but it must be a folder inside the repository: "
+            "npd runs commands in it or publishes it, and anything outside belongs to "
+            "another app or the server"
+        )
     return value
 
 
@@ -397,8 +416,8 @@ def _parse_build(raw: dict[str, Any] | None) -> BuildConfig | None:
     steps = tuple(str(s) for s in steps_raw)
     return BuildConfig(
         steps=steps,
-        workdir=str(raw.get("workdir", "")),
-        output=str(raw.get("output", "")),
+        workdir=_folder(raw, "workdir", "build"),
+        output=_folder(raw, "output", "build"),
     )
 
 
@@ -435,7 +454,7 @@ def _parse_check(raw: dict[str, Any] | None) -> CheckConfig | None:
             )
         tools[tool] = version
     return CheckConfig(
-        steps=tuple(steps_raw), workdir=str(raw.get("workdir", "")), tools=tools
+        steps=tuple(steps_raw), workdir=_folder(raw, "workdir", "check"), tools=tools
     )
 
 
@@ -491,7 +510,7 @@ def _parse_service(raw: dict[str, Any] | None) -> ServiceConfig:
         )
     return ServiceConfig(
         start=start,
-        workdir=str(raw.get("workdir", "")),
+        workdir=_folder(raw, "workdir", "service"),
         health_path=raw.get("health_path"),
         port=port,
         sandbox=sandbox,

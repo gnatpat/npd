@@ -805,3 +805,42 @@ def test_a_command_that_could_not_be_run_is_refused(line, message):
 def test_a_static_app_may_not_declare_commands():
     with pytest.raises(ConfigError, match="static app must not declare"):
         parse_config(STATIC_TOML + COMMANDS, repo_name="x")
+
+
+FOLDER_KEYS = {
+    "service.workdir": ('workdir = "server"', "workdir = {}"),
+    "build.workdir": ('workdir = "pokemon-cards-app"', "workdir = {}"),
+    "build.output": ('steps = ["npm install", "npm run build"]', "output = {}"),
+    "check.workdir": ("[nginx]", '[check]\nsteps = ["true"]\nworkdir = {}\n[nginx]'),
+}
+
+
+def with_folder(key, value):
+    old, new = FOLDER_KEYS[key]
+    return SERVICE_TOML.replace(old, new.format(value))
+
+
+@pytest.mark.parametrize("key", FOLDER_KEYS)
+@pytest.mark.parametrize("value", ['"../other"', '"a/../../other"', '"/etc"', '".."'])
+def test_a_folder_may_not_leave_the_repository(key, value):
+    with pytest.raises(ConfigError, match=f"{key} .*inside the repository"):
+        parse_config(with_folder(key, value), repo_name="pokemon")
+
+
+@pytest.mark.parametrize("key", FOLDER_KEYS)
+def test_a_folder_may_not_hold_a_line_break(key):
+    """In the generated unit it would start a line of its own, such as User=root."""
+    with pytest.raises(ConfigError, match=f"{key} contains newline"):
+        parse_config(with_folder(key, '"server\\nUser=root"'), repo_name="pokemon")
+
+
+@pytest.mark.parametrize("key", FOLDER_KEYS)
+def test_a_folder_must_be_text(key):
+    with pytest.raises(ConfigError, match=f"{key} must be a string"):
+        parse_config(with_folder(key, "3"), repo_name="pokemon")
+
+
+@pytest.mark.parametrize("value", ["web/dist", "./out", "..data", "my folder"])
+def test_an_ordinary_folder_is_kept_as_written(value):
+    config = parse_config(with_folder("build.output", f'"{value}"'), repo_name="pokemon")
+    assert config.build.output == value
