@@ -7,8 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from npd import backup, envfile, releases, restore
+from npd import backup, envfile, releases, render, restore
 from npd.appdata import MANIFEST
+from npd.config import parse_config
 from tests.test_backup import CONFIG, NOW, TOML, fake, make_db, rows  # noqa: F401
 
 WHEN = datetime(2026, 11, 8, 9, 30)
@@ -23,9 +24,6 @@ def app(fake):  # noqa: F811
 
 
 def deploy(fake, toml=TOML):  # noqa: F811
-    from npd import render
-    from npd.config import parse_config
-
     commit = fake.commit("coach", {"npd.toml": toml, "x": str(len(fake.calls))})
 
     def archive(to):
@@ -123,6 +121,19 @@ def test_the_app_can_read_what_npd_fetched_and_restored_files_are_private(app):
     assert put_back(app, confirm=confirm) == 0
     assert seen["file"] & stat.S_IROTH and seen["folder"] & stat.S_IXOTH
     assert stat.S_IMODE((app.data / "notes.txt").stat().st_mode) == 0o600
+
+
+def test_what_sqlite_keeps_beside_a_database_is_moved_aside_with_it(app):
+    """Its -wal would otherwise be replayed onto the older database."""
+    toml = TOML.replace('paths = ["$NPD_DATA_DIR"]', 'paths = ["$NPD_DATA_DIR/notes.txt"]')
+    backup.run_backup(
+        parse_config(toml, repo_name="coach"), app.server, now=lambda: NOW, ping=lambda url: None
+    )
+    change(app)
+    assert put_back(app) == 0
+    assert sorted(p.name for p in app.data.iterdir()) == ["added.txt", "coach.db", "notes.txt"]
+    assert (aside(app) / "coach.db-wal").read_text() == "live"
+    assert rows(app.data / "coach.db") == ["a", "b"]
 
 
 def test_the_question_shows_both_sides_and_no_changes_nothing(app):

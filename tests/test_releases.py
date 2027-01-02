@@ -277,3 +277,25 @@ def test_everything_from_the_build_is_touched_only_as_the_build_user(fake):
     fake.calls.clear()
     releases.delete(release, fake.server)
     assert fake.calls and all(c[:4] == ["sudo", "-n", "-u", "npdb-garden"] for c in fake.calls)
+
+
+def test_a_build_that_is_still_running_is_stopped_before_its_folder_is_deleted(fake):
+    make(fake)
+    stop = fake.requests.index("stop npd-build@garden.service")
+    assert stop < fake.requests.index("start npd-build@garden.service")
+
+
+def test_ctrl_c_stops_the_build_and_leaves_no_folder(fake, monkeypatch):
+    real = fake._unit
+
+    def unit(verb, name):
+        if (verb, name) == ("start", "npd-build@garden.service"):
+            raise KeyboardInterrupt
+        return real(verb, name)
+
+    monkeypatch.setattr(fake, "_unit", unit)
+    with pytest.raises(KeyboardInterrupt):
+        make(fake)
+    started = fake.requests.index("start npd-build@garden.service")
+    assert "stop npd-build@garden.service" in fake.requests[started:]
+    assert folders(fake) == []

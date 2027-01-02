@@ -163,6 +163,22 @@ def test_a_commit_that_is_only_on_another_branch_is_refused(fake):
         push(fake, other)
 
 
+def test_a_commit_that_was_taken_off_the_branch_is_refused_by_hand_too(fake):
+    commit(fake)
+    push(fake)
+    gone = commit(fake)
+    push(fake)
+    fake.git("garden", "reset", "-q", "--hard", "HEAD~1")
+    commit(fake)
+    with pytest.raises(Refused, match="not on the default branch"):
+        by_hand(fake, id=gone)
+    with pytest.raises(Refused, match="rewritten"):
+        push(fake)
+    assert by_hand(fake) == 0
+    commit(fake)
+    assert push(fake) == 0
+
+
 def test_a_repository_cannot_take_another_apps_name_even_after_a_remove(fake):
     commit(fake)
     push(fake)
