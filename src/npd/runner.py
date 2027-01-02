@@ -1,4 +1,6 @@
 import subprocess
+import time
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Protocol, Sequence
 
@@ -17,6 +19,10 @@ class Runner(Protocol):
         input: str | None = None,
     ) -> subprocess.CompletedProcess: ...
 
+    def watch(self, argv: Sequence[str]) -> AbstractContextManager[None]:
+        """Show what this command prints while the block runs."""
+        ...
+
 
 class RealRunner:
     def run(self, argv, *, cwd=None, env=None, check=True, input=None):
@@ -29,6 +35,16 @@ class RealRunner:
             text=True,
             input=input,
         )
+
+    @contextmanager
+    def watch(self, argv):
+        process = subprocess.Popen(list(argv))
+        try:
+            yield
+            time.sleep(0.5)  # for its last lines
+        finally:
+            process.terminate()
+            process.wait()
 
 
 class RecordingRunner:
