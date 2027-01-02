@@ -120,3 +120,9 @@ def test_systemd_understands_each_service(tmp_path, name):
     known = ("FixedRandomDelay", "ProtectProc")
     problems = [x for x in done.stderr.splitlines() if str(tmp_path) in x and not any(k in x for k in known)]
     assert problems == []
+
+
+def test_only_systemd_py_asks_anything_of_systemd_and_nginx():
+    for file in Path(npd.__file__).parent.glob("*.py"):
+        called = re.search(r'"(systemctl|journalctl|\S*/npd-root)"', file.read_text())
+        assert bool(called) == (file.name == "systemd.py"), file.name

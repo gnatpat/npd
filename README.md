@@ -2,21 +2,21 @@
 
 npd deploys small web apps to one server, so that you don't hand-write systemd
 units and nginx config for each one. An app has a short `npd.toml` in its
-repository, and npd generates its systemd unit, nginx `location` block, port, data
-folder, secrets file and nightly backup from that.
+repository, and pushing to it puts the app online. npd gives each app its own user,
+port, data folder and nightly backup, and goes back to the previous version if a new
+one doesn't start.
 
 This README covers setting npd up, deploying an app and looking after it. The
-reference is in [`npd.toml`](docs/npd-toml.md),
-[deploy on push](docs/deploy-on-push.md), [backups](docs/backups.md) and
-[settings](docs/settings.md).
+reference is in [`npd.toml`](docs/npd-toml.md), [the server](docs/server.md),
+[releases](docs/releases.md), [deploy on push](docs/deploy-on-push.md),
+[backups](docs/backups.md) and [settings](docs/settings.md).
 
 ```console
-$ npd install pokemon
 $ npd list
-boggle       -      /boggle/       published     -              3abb3c25
-pokemon      8201   /pokemon/      active        9h ago         a3f91c2e
-$ npd update pokemon
-pokemon: already up to date
+boggle       -      /boggle/       static        -              3abb3c25f7d1
+pokemon      8201   /pokemon/      active        9h ago         a3f91c2e07bd
+$ npd deploy pokemon
+pokemon: a3f91c2e07bd is already live
 ```
 
 ## Scope
@@ -31,87 +31,38 @@ npd suits this situation:
   can still read
 
 It does not do zero-downtime deploys, several servers, containers, subdomains,
-database migrations or scheduled jobs other than the nightly backup. A restart is a
-`systemctl restart`, and going back to an old version is a `git revert` and another
-deploy. Dokku, Kamal and Coolify are better choices if you need those, or a web UI.
+database migrations or scheduled jobs other than the nightly backup. Dokku, Kamal and Coolify are better choices if you need those, or a web UI.
 
-## Server setup
+## Setup
 
-You need Python 3.12 or newer, [`uv`](https://docs.astral.sh/uv/), git, systemd and
-nginx. npd has no other dependencies.
+npd is two commands. `npd` runs on your laptop, and passes anything about the server on to
+`npd-server` there over SSH. A script sets up the server:
 
-1. Install npd as the user your apps will run as:
+```console
+$ sudo bash setup.sh --allow github.com/me --site https://example.com \
+    --laptop-key laptop.pub --deploy-key npd_deploy.pub
+```
 
-   ```console
-   $ uv tool install git+https://github.com/gnatpat/npd
-   ```
-
-2. Create the folders it writes to, owned by that user:
-
-   ```console
-   $ sudo mkdir -p /etc/npd/env /etc/npd/systemd /etc/nginx/npd.d /var/www/npd
-   $ sudo chown -R "$USER:$USER" /etc/npd /etc/nginx/npd.d /var/www/npd
-   $ sudo chmod 700 /etc/npd/env
-   ```
-
-3. Add this line inside the `server { … }` block of your site, and reload nginx. npd
-   doesn't edit that file again, because each app gets its own file in `npd.d/`.
-
-   ```nginx
-   include /etc/nginx/npd.d/*.conf;
-   ```
-
-4. Allow that user to run `systemctl` and two nginx commands without a password, in
-   `/etc/sudoers.d/npd`. npd runs everything else as you.
-
-   ```
-   <user> ALL=(ALL) NOPASSWD: /usr/bin/systemctl
-   <user> ALL=(ALL) NOPASSWD: /usr/sbin/nginx -t
-   <user> ALL=(ALL) NOPASSWD: /usr/sbin/nginx -s reload
-   ```
-
-   Passwordless `systemctl` is as good as root, because a unit can run any command as
-   root. Don't give CI an unrestricted SSH key for this user.
-   [Deploy on push](#deploy-on-push) uses a locked one.
-
-5. Write `~/.config/npd/config.toml`, with your GitHub account and your site's
-   address:
-
-   ```toml
-   github_user = "me"
-   site_url = "https://example.com"
-   ```
-
-[Deploy on push](docs/deploy-on-push.md#server-key) and
-[backups](docs/backups.md#setup) each need setting up once per server too, if you
-want them.
+[The server page](docs/server.md#setup) has every step, including the keys and your
+laptop. [Backups](docs/backups.md#setup) need setting up once per server too, if you want
+them.
 
 ## First app
 
-Install npd on your laptop in the same way. Its `config.toml` needs the two lines
-above and two more, for the server your apps deploy to:
-
-```toml
-server = "me@example.com"
-host_key = "example.com ssh-ed25519 AAAA…"     # see docs/deploy-on-push.md
-```
-
-`npd init` then makes a folder, a git repository, a private GitHub repository and
-starting files for a Python service with a database and backups. It needs
-[`gh`](https://cli.github.com), logged in, and the
-[deploy key](docs/deploy-on-push.md#server-key).
+`npd init` makes a folder, a git repository, a private GitHub repository and starting
+files for a Python service with a database and backups. It needs
+[`gh`](https://cli.github.com), logged in.
 
 ```console
 $ npd init garden
 garden: wrote .github/workflows/deploy.yml, .gitignore, CLAUDE.md, npd.toml in /home/me/garden
 garden: made the private GitHub repo me/garden
 garden: gave me/garden the deploy key
-next: build the app, commit and push it, then install it on the server:
-  ssh -t me@example.com npd install garden
+next: build the app, then commit and push it, which puts it online
 ```
 
-You commit, push and install yourself. A push that arrives before `npd install` has
-run fails to deploy, and later ones work.
+The server needs [a token](docs/server.md#private-repositories) to read private
+repositories.
 
 For an app you already have, run `npd init` with no name inside its repository. It adds
 the files that are missing, leaves the others alone and then does the GitHub steps. You
@@ -121,8 +72,11 @@ can also run it again like that if a step failed. `--static` starts a static sit
 A working `npd.toml` can be as small as a start command and an address:
 
 ```toml
+[build]
+steps = ["uv sync --frozen --no-dev"]
+
 [service]
-start = "uv run uvicorn main:app --host 127.0.0.1 --port $PORT"
+start = "uv run --no-sync uvicorn main:app --host 127.0.0.1 --port $PORT"
 
 [nginx]
 path = "/garden/"
@@ -133,29 +87,29 @@ Build steps, secrets, static sites and the other sections are in
 
 ## Commands
 
-On the server:
+About the server, run from your laptop:
 
 ```
-npd install <repo|url>        clone, build, wire up and start
-npd update <name> | --all     pull, build, apply changes, restart
+npd deploy                    put the commit you are on online, which must be pushed
+npd deploy <app> [<commit>]   the newest commit, or go back to an older one
 npd list [--fetch]            app, port, address, status, last backup, commit;
                               --fetch also says how far each is behind
-npd diff [<name>]             show what would change; writes nothing
-npd restart <name>
-npd logs <name> [-f]          journalctl for the app
-npd run <name> [<command>]    run one of the app's own commands, or list them
-npd secret set <name> <NAME>  ask for a secret and store it; --stdin reads a pipe
-npd secret show <name>        print the secrets npd.toml says how to show
-npd remove <name> [--purge]   uninstall; --purge also deletes its files
+npd diff <app>                show what a deploy would change; changes nothing
+npd restart <app>
+npd logs <app> [-f] [--build] the app's log, or that of its builds
+npd run <app> [<command>]     run one of the app's own commands, or list them
+npd secret set <app> <NAME>   ask for a secret and store it; --stdin reads a pipe
+npd secret show <app>         print the secrets npd.toml says how to show
+npd remove <app> [--purge]    take it offline; --purge also deletes its data
 
 npd backup setup              once per server
-npd backup <name> [--dry-run] back up now, or list what would be
-npd backup list <name>        the app's snapshots
-npd restore <name> [<snapshot>] [--to <folder>]
+npd backup <app> [--dry-run]  back up now, or list what would be
+npd backup list <app>         the app's snapshots
+npd restore <app> [<snapshot>] [--to <folder>]
                               put the data back, moving the current data aside
 ```
 
-On your laptop:
+About the repository you are in:
 
 ```
 npd init [<name>] [--static] [--no-github]  start a new app
@@ -163,14 +117,13 @@ npd dev [--prefix] [--build] [--port N]     run this repository's app
 npd check                                   run this repository's checks
 ```
 
-`npd install` takes the name of the **repository** and clones
-`git@github.com:<github_user>/<repo>.git`, or takes a full git URL. The other commands
-take the name of the **app**, which can differ if `npd.toml` sets one.
+`npd deploy` also takes a repository, as `garden` or `github.com/me/garden`, which is how
+to put an app online by hand for the first time. It then asks for the app's secrets.
 
 ## Local development
 
-`npd dev` runs the app in your checkout from the same `npd.toml`, without systemd, nginx
-or sudo. It reads secrets from a gitignored `.env`, and lists any that are missing
+`npd dev` runs the app in your checkout from the same `npd.toml`, without systemd or
+nginx. It reads secrets from a gitignored `.env`, and lists any that are missing
 before it starts. `NPD_DATA_DIR` is `.npd-data/` in the checkout, which should be in the
 app's `.gitignore` (`npd init` adds it).
 
@@ -180,13 +133,11 @@ prefix stripping and headers as the generated nginx config.
 
 ## Deploy on push
 
-A push to an app's default branch can run `npd update <app>` on the server from GitHub
-Actions. GitHub holds an SSH key that is locked to one program, which accepts an app's
-name and has the server pull the code itself. A failed deploy shows up as a failed run,
-with npd's output in the log.
+Every push to an app's default branch deploys it, including the first. GitHub Actions runs
+the app's checks, then asks the server to deploy that commit, with an SSH key that can ask
+for nothing else. A failed deploy shows up as a failed run, with npd's output in the log.
 
-`npd init` sets this up for each app once the server has
-[its key](docs/deploy-on-push.md#server-key).
+`npd init` [sets this up](docs/deploy-on-push.md) for each app.
 
 ## Checks
 
@@ -228,18 +179,23 @@ A restore shows what will change, asks first, and moves the current data aside.
 
 | | `npd remove` | `npd remove --purge` |
 |---|---|---|
-| Service, address and nightly backup | removed | removed |
-| Last backup, for an app with `[backup]` | taken; a failure is a warning | taken; a failure stops the purge |
-| Code, secrets and data on the server | kept | deleted, after you type `yes` |
+| Service, address, nightly backup and code | removed | removed |
+| Last backup, for an app with `[backup]` | taken, and nothing is deleted if it fails | the same |
+| Secrets and data on the server | kept | deleted, after you type `yes` |
 | Backups off the server | kept | kept |
-| Getting the app back | `npd install` | `npd install`, enter the secrets, `npd restore` |
+| Getting the app back | push, or `npd deploy` | the same, then enter the secrets and `npd restore` |
 
-Before a purge, npd lists what it will delete and says if the data isn't backed up
+Before a purge, npd says how many files it will delete and whether they are backed up
 anywhere.
 
-A push to a removed app's repository fails to deploy, and the error says to run
-`npd install`. Delete the workflow or archive the repository to stop the attempts. Old
-backups stay until you delete them from the storage yourself.
+A push always puts an app online, so one to a removed app's repository brings it back. To
+stop that, turn off its workflow:
+
+```console
+$ gh workflow disable deploy.yml -R me/garden
+```
+
+Old backups stay until you delete them from the storage yourself.
 
 ## App environment
 
@@ -248,49 +204,31 @@ An app needs no code that knows about npd. It gets:
 | An app gets | From |
 |---|---|
 | its start command run, and restarted if it stops | systemd |
-| a port to listen on, in `PORT` | the generated unit |
+| a port to listen on, in `PORT` | npd |
 | a public address, and the prefix in `X-Forwarded-Prefix` | nginx |
-| a folder that survives deploys, in `NPD_DATA_DIR` | `~/app-data/<app>` |
-| settings and secrets as environment variables | the unit and `/etc/npd/env/` |
+| a folder that survives deploys, in `NPD_DATA_DIR` | `/srv/npd/data/<app>` |
+| settings and secrets as environment variables | npd |
 | its own commands, run with the same settings | `npd run` |
 | a health check after each deploy | npd |
 | a nightly backup of what it names | a systemd timer and restic |
 
-One copy of the app runs at a time, which makes SQLite a safe choice. Keep data in
-`NPD_DATA_DIR` and not in the clone, because the clone is code that can be made again.
-
-## Design
-
-npd parses `npd.toml`, renders the exact text of each file the app should have, and
-compares that with what is on disk. It writes the files that differ and does the reloads
-those need. Rendering is a pure function, so the same config and port give the same
-files, and `npd diff` can show you the result without writing anything.
-
-The generated systemd unit is the record of what is installed. It holds the app's port
-and the commit it was started from, so there is no separate state file to go out of
-date. The exception is a small file per app recording its last backup, which the next
-backup writes again if it is lost.
-
-`npd --root <dir> …` puts the whole layout under one folder, so you can see what npd
-would do without it touching the real one.
+One copy of the app runs at a time, which makes SQLite a safe choice. The
+app can write only to `NPD_DATA_DIR`, a cache in its `HOME`, and `/tmp`. Everything it
+needs to run has to be installed by `[build]`.
 
 ## Failures
 
 - A mistake in `npd.toml`, including an unknown key, stops the deploy before anything
   changes
-- A failed build leaves the old version running, and the next `npd update` tries again
-- Builds run at low priority, are the first thing killed if memory runs out, and stop
-  after ten minutes a step (`build_timeout`)
-  - A small server should have swap too, as a frontend build can briefly need a few
-    hundred MB
-- `nginx -t` runs before each reload, and if it fails npd puts back the files it wrote
-  and doesn't reload
-- A failed health check fails the deploy and prints the end of the app's log, and leaves
-  the app running
+- A failed build leaves the old version running
+- A version that doesn't answer is replaced by [the previous one](docs/releases.md#steps),
+  and the deploy fails with the end of the app's log
+- nginx checks its whole config before each reload, and npd puts back the old file if it
+  refuses
 - Commands that change an app take a lock, so a second one waits for the first
-- Generated files start with `# Managed by npd`, and npd refuses to overwrite a file
+- Generated nginx files start with `# Managed by npd`, and npd refuses to overwrite a file
   without that line
-- Only `npd remove --purge` deletes an app's code or data
+- Only `npd remove --purge` deletes an app's data
 
 ## Contributing
 
@@ -300,4 +238,4 @@ $ uv run pytest
 ```
 
 The tests need no root, server or systemd. They compare the exact text of generated
-files, and run the rest in a temporary folder with commands recorded instead of run.
+files, and run the rest in a temporary folder, with a stand-in for systemd and nginx.

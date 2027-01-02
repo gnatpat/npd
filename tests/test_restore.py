@@ -3,6 +3,7 @@ import os
 import shutil
 import stat
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 
@@ -169,6 +170,7 @@ def test_a_restore_to_a_folder_leaves_the_app_alone(app, tmp_path):
     assert stat.S_IMODE(look.stat().st_mode) == 0o700
     assert (app.data / "notes.txt").read_text() == "changed"
     assert put_back(app, to=look) == 1  # never over what is there
+    assert put_back(app, to=Path("old")) == 1
 
 
 def test_a_running_backup_refuses_the_restore_with_the_app_still_running(app):

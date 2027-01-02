@@ -7,7 +7,7 @@ then explains the ones that need it.
 [app]
 name = "pokemon"            # optional, defaults to the repository's name
 type = "service"            # "service" (default) or "static"
-after_install = "invite"    # optional; the command `npd install` ends with
+after_install = "invite"    # optional; the command an app's first deploy ends with
 
 [build]                     # omit if there is nothing to build
 workdir = "frontend"
@@ -16,10 +16,9 @@ output = "static"           # static apps only: the folder the build produces
 
 [service]
 workdir = "server"          # where `start` runs, relative to the repository
-start = "uv run uvicorn main:app --host 127.0.0.1 --port $PORT"
+start = "uv run --no-sync uvicorn main:app --host 127.0.0.1 --port $PORT"
 health_path = "/"           # optional; must return 2xx after a restart
 port = 8151                 # optional; pin a port instead of being given one
-sandbox = false             # optional
 
 [nginx]                     # omit for a service with no public address
 path = "/pokemon/"
@@ -60,10 +59,28 @@ npd sets two variables for each service, and `[env]` and `[secrets]` can't overr
 - `PORT`, from 8200-8299 unless you pin one, which stays the same across deploys
 - `NPD_DATA_DIR`, a folder for the app's database, uploads and anything else it can't make
   again
-  - On the server this is `~/app-data/<app>`, readable only by its owner
+  - On the server this is `/srv/npd/data/<app>`, which only the app can read
   - Under `npd dev` it is `.npd-data/` in the checkout
 
-An app can keep its data elsewhere, and name that place in `[backup]`.
+An app can't write anywhere else, apart from a cache in its `HOME` and `/tmp`, which can be
+emptied at any time.
+
+## Build
+
+Each release is built in a folder of its own, as a [user](releases.md#users) that can't see
+the app's data. The steps run without a shell, so `&&` and `*` don't work, and they don't get
+`[env]` or secrets.
+
+The app can't change its code once it runs, so install its packages in the build and not when
+it starts. For a Python app using `uv`, plain `uv run` would try to install them, so use:
+
+```toml
+[build]
+steps = ["uv sync --frozen --no-dev"]
+
+[service]
+start = "uv run --no-sync uvicorn main:app --host 127.0.0.1 --port $PORT"
+```
 
 ## Variables in `[env]`
 
@@ -76,7 +93,7 @@ DATABASE = "$NPD_DATA_DIR/app.db"
 APP_URL = "$NPD_PUBLIC_URL/"        # https://example.com/pokemon/
 ```
 
-`$NPD_PUBLIC_URL` is `site_url` from the [settings](settings.md) followed by the `[nginx]`
+`$NPD_PUBLIC_URL` is `site_url` from the [server's settings](server.md#settings) followed by the `[nginx]`
 path, with no slash on the end. Under `npd dev` it is `http://localhost:<port>`, plus the
 path with `--prefix`. Using it without an `[nginx]` section is an error. Unlike
 `NPD_DATA_DIR`, the app doesn't get it as a variable of that name.
@@ -97,17 +114,15 @@ with `npd dev --prefix`.
 
 ## Secrets
 
-`[secrets]` declares names and what they are for. `npd install` asks for any that have no
-value and keeps them in `/etc/npd/env/<app>.env`, readable only by its owner. `npd update`
-asks for ones added later.
+`[secrets]` declares names and what they are for. `npd deploy` asks for any that have
+no value. A push has no terminal to ask at, so it fails and prints the line to run for each.
 
-`npd secret set <app> <NAME>` stores a value at any time, and restarts the app if it
-already uses secrets. Use it to change a value, or before pushing a commit that declares a
-new one, because a deploy from GitHub has no terminal to ask at. `--stdin` takes the value
+`npd secret set <app> <NAME>` stores a value, and restarts the app if it uses it. Run it
+before pushing a commit that declares a new one, and that push works the first time. `--stdin` takes the value
 from a pipe:
 
 ```console
-$ … | ssh <server> npd secret set pokemon API_TOKEN --stdin
+$ … | npd secret set pokemon API_TOKEN --stdin
 ```
 
 ### Generated secrets
@@ -120,7 +135,7 @@ MCP_TOKEN = { description = "connector token", command = "openssl rand -hex 32",
 ```
 
 - `command` makes the value if there isn't one yet
-  - It runs in the clone without a shell, and must print one line
+  - It runs in the new release before the build steps, and must print one line
   - If it fails, npd stores nothing and doesn't deploy
 - `show` is what to print, usually a finished link to paste somewhere, and also works for a
   value you type in
@@ -134,12 +149,11 @@ GitHub's log. `npd secret show <app>` prints them again.
 
 `npd run <app> <command>` runs a script from `[commands]` with the service's `[env]`,
 secrets, `NPD_DATA_DIR` and `PORT`, in `service.workdir`. Each script is a bash command
-line, and anything after the command's name is passed on to it. It runs as you, outside any
-[sandbox](#sandbox).
+line, and anything after the command's name is passed on to it. It runs as the app's user.
 
-`after_install` names one for `npd install` to end with, such as making the first account.
-It runs on every install, so it must be safe to repeat. Without a terminal, npd prints its
-name and doesn't run it, because its output may be private.
+`after_install` names one for the app's first deploy to end with, such as making the first
+account. It runs again if you remove the app and bring it back, so it must be safe to repeat.
+After a push, npd prints the command for you to run, because its output may be private.
 
 ## Static apps
 
@@ -155,10 +169,8 @@ output = "static"
 path = "/boggle/"
 ```
 
-A static app has no process, port or unit. npd publishes each build to its own folder,
-`/var/www/npd/<name>-<commit>`, and then switches a link to it, so visitors don't see a
-half-copied build. It keeps the previous build and deletes older ones. `npd list` shows
-`published` and the commit being served.
+A static app has no process or port. nginx serves the output folder of the live release, and
+doesn't follow links out of it. `npd list` shows its status as `static`.
 
 ## Site root
 
@@ -173,16 +185,3 @@ nginx writes the full URL of each request to its access log, including a token i
 as `/docs/mcp/<token>`. `access_log = false` stops that for the app. It doesn't cover the
 app's own log, or nginx's error log, which records requests that failed because the app was
 down. Send a token in a header where the client allows it.
-
-## Sandbox
-
-`sandbox = true` is for small apps you don't fully trust. It limits the app in these ways:
-
-- `/home` looks empty apart from the app's own clone and data folder, which are the only
-  places it can write
-- it can't read any app's secrets file, though its own secrets still reach it
-- it can't gain privileges
-- it gets at most 200 MB of memory, 100 processes and half a CPU
-
-An app whose tools live in your home folder, such as `uv run` or nvm's `node`, doesn't start
-in the sandbox.

@@ -204,6 +204,13 @@ open({str(tmp_path / "done")!r}, "w").close()
     assert (tmp_path / "done").exists()
 
 
+def test_it_does_not_run_from_a_folder_the_apps_cannot_enter(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(server_cli.server_settings, "load", lambda file: None)
+    server_cli._server()
+    assert os.getcwd() == "/"
+
+
 def test_looking_at_a_log_ends_with_the_connection():
     args = server_cli.build_parser().parse_args
     assert not server_cli._finishes_alone(args(["logs", "garden", "-f"]))

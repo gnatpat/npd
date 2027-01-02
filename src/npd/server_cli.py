@@ -269,6 +269,9 @@ def report_errors(do) -> int:
 
 
 def _server() -> Server:
+    # Over SSH it starts in npd's home, which an app's user can't enter, and some
+    # programs run as that user (find, for one) fail if they can't.
+    os.chdir("/")
     paths = Paths()
     return Server(paths, server_settings.load(paths.root / "config.toml"), RealRunner())
 

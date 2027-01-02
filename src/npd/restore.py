@@ -279,6 +279,8 @@ def _restore(app, server, incoming, confirm, snapshot, to, now) -> int:
         raise RestoreRefused(
             f"{snapshot!r} is not a snapshot; use `latest` or an id from `npd backup list {app}`"
         )
+    if to is not None and not to.is_absolute():
+        raise RestoreRefused(f"{to} has to be a whole path on the server, like /tmp/{app}-old")
     if to is not None and os.path.lexists(to):
         raise RestoreRefused(f"{to} already exists, and npd never overwrites; name a new folder")
     env = restic.restic_env(app, server.paths)
